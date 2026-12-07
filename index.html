@@ -3,6 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>Учёба 2.0 — твой план</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2310b981'/%3E%3Cstop offset='1' stop-color='%23059669'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='24' fill='url(%23g)'/%3E%3Cpath d='M30 52 L45 67 L72 36' stroke='white' stroke-width='10' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#059669">
@@ -1544,6 +1547,99 @@
 </div>
 
 <script>
+// ============================================================
+// ЗАГРУЗКА УРОКОВ ИЗ GOOGLE ТАБЛИЦЫ
+// ============================================================
+const SHEET_ID  = '1d-fScwO4EJeXdoOkhGN8cYmA1pZ6ATDz';
+const SHEET_GID = '0';
+const SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_GID}`;
+
+function parseCSV(text) {
+  const rows = []; let row = [], cur = '', inQ = false; text += '\n';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], n = text[i + 1];
+    if (c === '"') { if (inQ && n === '"') { cur += '"'; i++; } else inQ = !inQ; }
+    else if (c === ',' && !inQ) { row.push(cur.trim()); cur = ''; }
+    else if ((c === '\n' || c === '\r') && !inQ) {
+      if (cur !== '' || row.length) { row.push(cur.trim()); if (row.some(x => x !== '')) rows.push(row); }
+      row = []; cur = '';
+      if (c === '\r' && n === '\n') i++;
+    } else cur += c;
+  }
+  return rows;
+}
+
+function rowToLesson(cols, idx) {
+  let rawDate = (cols[0] || '').trim();
+  let date = '';
+  if (rawDate.includes('.')) {
+    const parts = rawDate.split('.');
+    if (parts.length === 3) date = `${parts[2]}-${parts[1]}-${parts[0]}`;
+  } else if (rawDate.includes('-')) { date = rawDate.slice(0, 10); }
+
+  return {
+    id: 'sheet_' + idx,
+    date: date,
+    subject: (cols[1] || 'other').trim().toLowerCase(),
+    title: (cols[2] || '').trim(),
+    priority: (cols[3] || 'medium').trim().toLowerCase(),
+    done: ['да','yes','true','1','done'].includes((cols[4] || '').trim().toLowerCase()),
+    link: (cols[5] || '').trim(),
+    notes: (cols[6] || '').trim(),
+    subtasks: [],
+    files: cols[5] ? [{ name: 'Материал', url: cols[5] }] : []
+  };
+}
+
+async function syncWithSheet(showToastOnSuccess = false) {
+  try {
+    const res = await fetch(SHEET_CSV_URL + '&t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const buf = await res.arrayBuffer();
+    const text = new TextDecoder('utf-8').decode(buf);
+    if (text.trim().startsWith('<')) throw new Error('Google вернул HTML вместо CSV.');
+    
+    const rows = parseCSV(text);
+    if (rows.length < 2) throw new Error('В таблице нет данных.');
+    const sheetLessons = rows.slice(1).map((cols, i) => rowToLesson(cols, i)).filter(l => l.title);
+
+    const localRaw = localStorage.getItem('lessons');
+    const localLessons = localRaw ? JSON.parse(localRaw) : [];
+    const merged = [...sheetLessons];
+    for (const l of localLessons) {
+      if (!merged.some(s => s.id === l.id)) merged.push(l);
+    }
+
+    lessons = merged;
+    saveState(); render();
+    if (showToastOnSuccess) showToast('Данные из таблицы загружены', 'success');
+    return true;
+  } catch (e) {
+    console.error('Ошибка синхронизации:', e);
+    if (showToastOnSuccess) showToast('Ошибка синхронизации: ' + e.message, 'error');
+    return false;
+  }
+}
+
+// Вызов при старте
+document.addEventListener('DOMContentLoaded', () => {
+  syncWithSheet().then(success => {
+    if (!success && lessons.length === 0) {
+      lessons = JSON.parse(localStorage.getItem('lessons') || '[]');
+      render();
+    }
+  });
+});
+
+// Автообновление при возврате на вкладку
+window.addEventListener('focus', () => {
+  const last = Number(sessionStorage.getItem('last_sheet_load') || 0);
+  if (Date.now() - last > 30_000) {
+    sessionStorage.setItem('last_sheet_load', String(Date.now()));
+    syncWithSheet(false);
+  }
+});
+
 /* =========================================================
    STORAGE
    ========================================================= */
