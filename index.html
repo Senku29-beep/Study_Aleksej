@@ -3,9 +3,6 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<meta http-equiv="Pragma" content="no-cache">
-<meta http-equiv="Expires" content="0">
 <title>Учёба 2.0 — твой план</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2310b981'/%3E%3Cstop offset='1' stop-color='%23059669'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='24' fill='url(%23g)'/%3E%3Cpath d='M30 52 L45 67 L72 36' stroke='white' stroke-width='10' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#059669">
@@ -1173,15 +1170,16 @@
       <button class="icon-btn" id="themeToggle" title="Сменить тему">
         <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
       </button>
-      <button class="btn-primary btn-add-top" onclick="toggleAddForm()" id="addTopBtn">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="12" y1="5" x2="12" y2="19"/>
-          <line x1="5" y1="12" x2="19" y2="12"/>
-        </svg>
-        Добавить
-      </button>
       <button class="icon-btn" id="helpToggle" title="Обучение">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </button>
+      <button class="icon-btn" id="refreshLessonsBtn" title="Обновить уроки из Google Таблиц"
+          onclick="window.LessonsSync.sync(true)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 4v6h-6M1 20v-6h6"></path>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+        </svg>
       </button>
       <button class="btn-primary btn-add-top" onclick="openForm()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -1554,99 +1552,6 @@
 </div>
 
 <script>
-// ============================================================
-// ЗАГРУЗКА УРОКОВ ИЗ GOOGLE ТАБЛИЦЫ
-// ============================================================
-const SHEET_ID  = '1d-fScwO4EJeXdoOkhGN8cYmA1pZ6ATDz';
-const SHEET_GID = '0';
-const SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_GID}`;
-
-function parseCSV(text) {
-  const rows = []; let row = [], cur = '', inQ = false; text += '\n';
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i], n = text[i + 1];
-    if (c === '"') { if (inQ && n === '"') { cur += '"'; i++; } else inQ = !inQ; }
-    else if (c === ',' && !inQ) { row.push(cur.trim()); cur = ''; }
-    else if ((c === '\n' || c === '\r') && !inQ) {
-      if (cur !== '' || row.length) { row.push(cur.trim()); if (row.some(x => x !== '')) rows.push(row); }
-      row = []; cur = '';
-      if (c === '\r' && n === '\n') i++;
-    } else cur += c;
-  }
-  return rows;
-}
-
-function rowToLesson(cols, idx) {
-  let rawDate = (cols[0] || '').trim();
-  let date = '';
-  if (rawDate.includes('.')) {
-    const parts = rawDate.split('.');
-    if (parts.length === 3) date = `${parts[2]}-${parts[1]}-${parts[0]}`;
-  } else if (rawDate.includes('-')) { date = rawDate.slice(0, 10); }
-
-  return {
-    id: 'sheet_' + idx,
-    date: date,
-    subject: (cols[1] || 'other').trim().toLowerCase(),
-    title: (cols[2] || '').trim(),
-    priority: (cols[3] || 'medium').trim().toLowerCase(),
-    done: ['да','yes','true','1','done'].includes((cols[4] || '').trim().toLowerCase()),
-    link: (cols[5] || '').trim(),
-    notes: (cols[6] || '').trim(),
-    subtasks: [],
-    files: cols[5] ? [{ name: 'Материал', url: cols[5] }] : []
-  };
-}
-
-async function syncWithSheet(showToastOnSuccess = false) {
-  try {
-    const res = await fetch(SHEET_CSV_URL + '&t=' + Date.now(), { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const buf = await res.arrayBuffer();
-    const text = new TextDecoder('utf-8').decode(buf);
-    if (text.trim().startsWith('<')) throw new Error('Google вернул HTML вместо CSV.');
-
-    const rows = parseCSV(text);
-    if (rows.length < 2) throw new Error('В таблице нет данных.');
-    const sheetLessons = rows.slice(1).map((cols, i) => rowToLesson(cols, i)).filter(l => l.title);
-
-    const localRaw = localStorage.getItem('lessons');
-    const localLessons = localRaw ? JSON.parse(localRaw) : [];
-    const merged = [...sheetLessons];
-    for (const l of localLessons) {
-      if (!merged.some(s => s.id === l.id)) merged.push(l);
-    }
-
-    lessons = merged;
-    saveState(); render();
-    if (showToastOnSuccess) showToast('Данные из таблицы загружены', 'success');
-    return true;
-  } catch (e) {
-    console.error('Ошибка синхронизации:', e);
-    if (showToastOnSuccess) showToast('Ошибка синхронизации: ' + e.message, 'error');
-    return false;
-  }
-}
-
-// Вызов при старте
-document.addEventListener('DOMContentLoaded', () => {
-  syncWithSheet().then(success => {
-    if (!success && lessons.length === 0) {
-      lessons = JSON.parse(localStorage.getItem('lessons') || '[]');
-      render();
-    }
-  });
-});
-
-// Автообновление при возврате на вкладку
-window.addEventListener('focus', () => {
-  const last = Number(sessionStorage.getItem('last_sheet_load') || 0);
-  if (Date.now() - last > 30_000) {
-    sessionStorage.setItem('last_sheet_load', String(Date.now()));
-    syncWithSheet(false);
-  }
-});
-
 /* =========================================================
    STORAGE
    ========================================================= */
@@ -3900,11 +3805,202 @@ document.addEventListener('DOMContentLoaded', () => {
   updateCountdowns();
   setInterval(updateCountdowns, 60000);
 });
-
-function toggleAddForm() {
-  const form = document.getElementById('addForm');
-  if (form) form.classList.toggle('open');
-}
 </script>
+<script>
+/* ============================================================
+   SYNC УРОКОВ ИЗ GOOGLE SHEETS
+   Подключение: <script src="..."> или вставка перед </body>
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const LESSONS_CSV_URL =
+    'https://docs.google.com/spreadsheets/d/e/2PACX-1vRStEOz0yo1xWxR9byLXjv7RO4ypdXJ5ZSgX3CeMdyjF-1kUNRZoOIH_JRGJnBo6Q/pub?output=csv';
+
+  // ---------- CSV-парсер (устойчив к кавычкам и переводам строк внутри ячеек) ----------
+  function parseCSV(text) {
+    const rows = [];
+    let row = [], cur = '', inQuotes = false;
+    text = text.replace(/^\uFEFF/, ''); // BOM
+    text += '\n';
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i], n = text[i + 1];
+      if (c === '"') {
+        if (inQuotes && n === '"') { cur += '"'; i++; }
+        else inQuotes = !inQuotes;
+      } else if (c === ',' && !inQuotes) {
+        row.push(cur.trim()); cur = '';
+      } else if ((c === '\n' || c === '\r') && !inQuotes) {
+        if (cur !== '' || row.length) {
+          row.push(cur.trim());
+          if (row.some(x => x !== '')) rows.push(row);
+          row = []; cur = '';
+        }
+        if (c === '\r' && n === '\n') i++;
+      } else {
+        cur += c;
+      }
+    }
+    return rows;
+  }
+
+  // ---------- Дата: "12.05.2026" | "2026-05-12" | "12/05/26" → Date ----------
+  function parseDate(str) {
+    if (!str) return null;
+    const s = String(str).trim();
+    let m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})$/);
+    if (m) {
+      let [, d, mo, y] = m;
+      if (y.length === 2) y = '20' + y;
+      return new Date(+y, +mo - 1, +d);
+    }
+    m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+    const d = new Date(s);
+    return isNaN(d) ? null : d;
+  }
+
+  // ---------- Список из ячейки: разделители \n ; | → массив строк ----------
+  function parseList(str) {
+    if (!str) return [];
+    return String(str)
+      .split(/[\n;|]+/)
+      .map(s => s.replace(/^[-•*\s]+/, '').trim())
+      .filter(Boolean);
+  }
+
+  // ---------- Нормализация статуса ----------
+  function normalizeStatus(v) {
+    const s = (v || '').toLowerCase().trim();
+    if (['выполнено', 'готово', 'done', 'complete', 'completed', '✓', 'да'].includes(s)) return 'done';
+    if (['в процессе', 'progress', 'in progress', 'doing', 'начато'].includes(s)) return 'progress';
+    if (['отменено', 'cancel', 'cancelled'].includes(s)) return 'cancelled';
+    return 'todo';
+  }
+
+  // ---------- Нормализация приоритета (если появится колонка) ----------
+  function normalizePriority(v) {
+    const s = (v || '').toLowerCase().trim();
+    if (['высокий', 'high', 'h', '!', 'важно'].includes(s)) return 'high';
+    if (['низкий', 'low', 'l'].includes(s)) return 'low';
+    return 'medium';
+  }
+
+  // ---------- Основной маппинг ----------
+  function mapRows(rows) {
+    if (!rows.length) return [];
+    const header = rows[0].map(h => h.toLowerCase());
+    // Индексы: A=0 Дата, B=1 Статус, C=2 Предмет, D=3 Тема, E=4 Платформа,
+    //          F=5 Длительность, G=6 Ссылка, H=7 Подзадачи, I=8 Файлы,
+    //          J=9 Завершено, K=10 Заметки
+    return rows.slice(1).map((cols, idx) => {
+      const title = (cols[3] || '').trim();
+      if (!title) return null;
+
+      const doneRaw = (cols[9] || '').toLowerCase().trim();
+      const donePct = /^\d+%?$/.test(doneRaw)
+        ? Math.min(100, parseInt(doneRaw, 10))
+        : (['да', 'yes', 'true', '1', 'выполнено'].includes(doneRaw) ? 100 : 0);
+
+      return {
+        id: 'sheet-' + idx,
+        source: 'sheet',
+        date: parseDate(cols[0]),
+        dateStr: (cols[0] || '').trim(),
+        status: normalizeStatus(cols[1]),
+        subject: (cols[2] || '').trim() || 'Без предмета',
+        title,
+        platform: (cols[4] || '').trim(),
+        duration: (cols[5] || '').trim(),
+        link: (cols[6] || '').trim(),
+        subtasks: parseList(cols[7]),
+        files: parseList(cols[8]),
+        donePct,
+        notes: (cols[10] || '').trim(),
+        priority: 'medium'
+      };
+    }).filter(Boolean);
+  }
+
+  // ---------- Загрузка ----------
+  let lastSync = 0;
+  async function loadLessonsFromSheet(force) {
+    if (!force && Date.now() - lastSync < 60 * 1000) return null; // throttle 1 мин
+    try {
+      const res = await fetch(LESSONS_CSV_URL + '&t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      if (text.trim().startsWith('<')) throw new Error('Получен HTML — проверьте публикацию листа');
+      const lessons = mapRows(parseCSV(text));
+      lastSync = Date.now();
+      console.log(`[Lessons] Загружено ${lessons.length} уроков`);
+      return lessons;
+    } catch (err) {
+      console.error('[Lessons] Ошибка загрузки:', err);
+      return null;
+    }
+  }
+
+  // ---------- Слияние с локальными данными ----------
+  // Стратегия: sheet-уроки с id "sheet-*" полностью заменяются,
+  // локальные (id без префикса) сохраняются как есть.
+  function mergeLessons(localLessons, sheetLessons) {
+    const locals = (localLessons || []).filter(l => !String(l.id).startsWith('sheet-'));
+    return locals.concat(sheetLessons);
+  }
+
+  // ---------- Публичный API ----------
+  window.LessonsSync = {
+    load: () => loadLessonsFromSheet(true),
+    merge: mergeLessons,
+    parseDate,
+    parseList
+  };
+
+  // ---------- Интеграция с приложением ----------
+  async function syncNow(showToastMsg) {
+    const sheetLessons = await loadLessonsFromSheet(true);
+    if (!sheetLessons) return false;
+
+    // Пытаемся найти массив уроков в глобальной области (подставьте своё имя)
+    const candidates = ['lessons', 'tasks', 'userLessons', 'state'];
+    let target = null, targetName = null;
+    for (const name of candidates) {
+      if (Array.isArray(window[name])) { target = window[name]; targetName = name; break; }
+      if (window[name] && Array.isArray(window[name].lessons)) {
+        target = window[name].lessons; targetName = name + '.lessons'; break;
+      }
+    }
+
+    if (target) {
+      const merged = mergeLessons(target, sheetLessons);
+      // Если массив глобальный — перезаписываем через splice (сохраняет ссылку)
+      target.length = 0; merged.forEach(x => target.push(x));
+      console.log(`[Lessons] Слито в ${targetName}: ${merged.length}`);
+    } else {
+      console.warn('[Lessons] Массив уроков не найден. Данные доступны в window.LessonsSync.last =', sheetLessons);
+    }
+    window.LessonsSync.last = sheetLessons;
+
+    // Вызываем рендер, если он есть
+    ['render', 'renderAll', 'renderTasks', 'renderLessons', 'saveData'].forEach(fn => {
+      if (typeof window[fn] === 'function') { try { window[fn](); } catch (e) {} }
+    });
+
+    if (showToastMsg && typeof window.showToast === 'function') {
+      window.showToast(`Уроки обновлены: ${sheetLessons.length}`);
+    }
+    return true;
+  }
+  window.LessonsSync.sync = syncNow;
+
+  // ---------- Автозапуск ----------
+  document.addEventListener('DOMContentLoaded', () => {
+    syncNow(false);
+    setInterval(() => syncNow(false), 5 * 60 * 1000); // каждые 5 минут
+  });
+})();
+</script>
+
 </body>
 </html>
