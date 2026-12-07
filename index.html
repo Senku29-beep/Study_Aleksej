@@ -3808,9 +3808,7 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <script>
 /* ============================================================
-   LESSONS SYNC — загрузка уроков из Google Таблиц
-   Таблица: 11 колонок (Дата, Статус, Предмет, Тема, Платформа,
-   Длительность, Ссылка, Подзадачи, Файлы, Завершено, Заметки)
+   LESSONS SYNC — УМНАЯ ИНТЕГРАЦИЯ
    ============================================================ */
 (function () {
   'use strict';
@@ -3822,13 +3820,11 @@ document.addEventListener('DOMContentLoaded', () => {
   function parseCSV(text) {
     const rows = [];
     let row = [], cur = '', inQuotes = false;
-    text = text.replace(/^\uFEFF/, ''); // BOM
-    text += '\n';
+    text = text.replace(/^\uFEFF/, ''); text += '\n';
     for (let i = 0; i < text.length; i++) {
       const c = text[i], n = text[i + 1];
       if (c === '"') {
-        if (inQuotes && n === '"') { cur += '"'; i++; }
-        else inQuotes = !inQuotes;
+        if (inQuotes && n === '"') { cur += '"'; i++; } else inQuotes = !inQuotes;
       } else if (c === ',' && !inQuotes) {
         row.push(cur.trim()); cur = '';
       } else if ((c === '\n' || c === '\r') && !inQuotes) {
@@ -3838,97 +3834,61 @@ document.addEventListener('DOMContentLoaded', () => {
           row = []; cur = '';
         }
         if (c === '\r' && n === '\n') i++;
-      } else {
-        cur += c;
-      }
+      } else cur += c;
     }
     return rows;
   }
 
-  // ---------- Дата ----------
   function parseDate(str) {
     if (!str) return null;
     const s = String(str).trim();
     let m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})$/);
-    if (m) {
-      let [, d, mo, y] = m;
-      if (y.length === 2) y = '20' + y;
-      return new Date(+y, +mo - 1, +d);
-    }
+    if (m) { let [,d,mo,y] = m; if(y.length===2) y='20'+y; return new Date(+y, +mo-1, +d); }
     m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
-    const d = new Date(s);
-    return isNaN(d) ? null : d;
+    if (m) return new Date(+m[1], +m[2]-1, +m[3]);
+    const d = new Date(s); return isNaN(d) ? null : d;
   }
 
-  // Формат YYYY-MM-DD для <input type="date">
   function toISODate(d) {
     if (!d) return '';
     const p = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
   }
 
-  // ---------- Список из ячейки (Подзадачи / Файлы) ----------
   function parseList(str) {
     if (!str) return [];
-    return String(str)
-      .split(/[\n;|]+/)
-      .map(s => s.replace(/^[-•*\s]+/, '').trim())
-      .filter(Boolean);
+    return String(str).split(/[\n;|]+/).map(s => s.replace(/^[-•*\s]+/, '').trim()).filter(Boolean);
   }
 
-  // ---------- Статус ----------
-  function normalizeStatus(v) {
-    const s = (v || '').toLowerCase().trim();
-    if (['выполнено', 'готово', 'done', 'complete', 'completed', '✓', 'да'].includes(s)) return 'done';
-    if (['в процессе', 'progress', 'in progress', 'doing', 'начато'].includes(s)) return 'progress';
-    if (['отменено', 'cancel', 'cancelled'].includes(s)) return 'cancelled';
-    return 'todo';
-  }
-
-  // ---------- Предмет: в CSS-классы (physics/informatics/...) ----------
   function subjectToClass(subject) {
     const s = (subject || '').toLowerCase();
     if (s.includes('физик')) return 'physics';
     if (s.includes('информ')) return 'informatics';
-    if (s.includes('матем') || s.includes('алгебр') || s.includes('геометр')) return 'math';
+    if (s.includes('матем') || s.includes('алгебр')) return 'math';
     if (s.includes('русск')) return 'russian';
     if (s.includes('биолог')) return 'biology';
     return '';
   }
 
-  // ---------- Приоритет: колонка отсутствует, ставим medium ----------
-  function guessPriority(cols) {
-    // Если в тексте темы/заметок есть "важно" / "!!!" — high
-    const text = ((cols[3] || '') + ' ' + (cols[10] || '')).toLowerCase();
-    if (/важно|срочно|!!!/i.test(text)) return 'high';
-    return 'medium';
-  }
-
-  // ---------- Маппинг строк CSV → объект урока ----------
   function mapRows(rows) {
     if (!rows.length) return [];
-    // A=0 Дата | B=1 Статус | C=2 Предмет | D=3 Тема | E=4 Платформа
-    // F=5 Длительность | G=6 Ссылка | H=7 Подзадачи | I=8 Файлы
-    // J=9 Завершено | K=10 Заметки
     return rows.slice(1).map((cols, idx) => {
-      const title = (cols[3] || '').trim();
+      const title = (cols[3] || '').trim(); // Колонка D: Тема
       if (!title) return null;
 
       const doneRaw = (cols[9] || '').toLowerCase().trim();
-      const donePct = /^\d+%?$/.test(doneRaw)
-        ? Math.min(100, parseInt(doneRaw, 10))
-        : (['да', 'yes', 'true', '1', 'выполнено'].includes(doneRaw) ? 100 : 0);
+      const donePct = /^\d+%?$/.test(doneRaw) ? Math.min(100, parseInt(doneRaw, 10)) : (['да', 'yes', 'true', '1', 'выполнено'].includes(doneRaw) ? 100 : 0);
+      
+      const statusStr = (cols[1] || '').toLowerCase().trim();
+      let status = 'todo';
+      if (['выполнено', 'готово', 'done', 'complete', '✓', 'да'].includes(statusStr) || donePct >= 100) status = 'done';
+      else if (['в процессе', 'progress', 'doing', 'начато'].includes(statusStr)) status = 'progress';
 
-      const status = normalizeStatus(cols[1]);
       const subject = (cols[2] || '').trim() || 'Без предмета';
-      const subtasks = parseList(cols[7]);
+      const subtasks = parseList(cols[7]).map((t, i) => ({ id: 'st-' + i, title: t, done: false }));
       const files = parseList(cols[8]).map(f => {
-        // Если строка похожа на URL — оставляем как ссылку, иначе как имя
         const isUrl = /^https?:\/\//i.test(f);
-        return isUrl
-          ? { name: f.split('/').pop() || 'Ссылка', url: f, icon: '🔗' }
-          : { name: f, url: '', icon: '📄' };
+        return isUrl ? { name: f.split('/').pop() || 'Ссылка', url: f, icon: '🔗' } : { name: f, url: '', icon: '📄' };
       });
 
       return {
@@ -3937,34 +3897,33 @@ document.addEventListener('DOMContentLoaded', () => {
         title,
         subject,
         subjectClass: subjectToClass(subject),
-        date: toISODate(parseDate(cols[0])),
+        date: toISODate(parseDate(cols[0])), // Колонка A: Дата
         dateStr: (cols[0] || '').trim(),
         status,
-        done: status === 'done' || donePct >= 100,
+        done: status === 'done',
         donePct,
-        platform: (cols[4] || '').trim(),
-        duration: (cols[5] || '').trim(),
-        link: (cols[6] || '').trim(),
-        subtasks: subtasks.map((t, i) => ({ id: 'st-' + i, title: t, done: false })),
+        platform: (cols[4] || '').trim(), // Колонка E
+        duration: (cols[5] || '').trim(), // Колонка F
+        link: (cols[6] || '').trim(),     // Колонка G
+        subtasks,
         files,
-        notes: (cols[10] || '').trim(),
-        priority: guessPriority(cols)
+        notes: (cols[10] || '').trim(),   // Колонка K
+        priority: 'medium'
       };
     }).filter(Boolean);
   }
 
-  // ---------- Загрузка ----------
   let lastSync = 0;
   async function loadLessonsFromSheet(force) {
-    if (!force && Date.now() - lastSync < 60 * 1000) return null;
+    if (!force && Date.now() - lastSync < 60000) return null;
     try {
       const res = await fetch(LESSONS_CSV_URL + '&t=' + Date.now(), { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
-      if (text.trim().startsWith('<')) throw new Error('Получен HTML — проверьте публикацию листа как CSV');
+      if (text.trim().startsWith('<')) throw new Error('Получен HTML. Проверьте доступ к таблице.');
       const lessons = mapRows(parseCSV(text));
       lastSync = Date.now();
-      console.log(`[Lessons] Загружено ${lessons.length} уроков из таблицы`);
+      console.log(`[Lessons] Загружено ${lessons.length} уроков`);
       return lessons;
     } catch (err) {
       console.error('[Lessons] Ошибка загрузки:', err);
@@ -3972,104 +3931,87 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // ---------- Слияние: sheet-уроки заменяются, локальные сохраняются ----------
-  function mergeLessons(localLessons, sheetLessons) {
-    const locals = (localLessons || []).filter(l => !String(l.id).startsWith('sheet-'));
-    return locals.concat(sheetLessons);
-  }
-
-  // ---------- Синхронизация ----------
-  let isSyncing = false;
+  // ---------- УМНАЯ ИНТЕГРАЦИЯ ----------
   async function syncNow(showToastMsg) {
-    if (isSyncing) return false;
-    isSyncing = true;
-    try {
-      const sheetLessons = await loadLessonsFromSheet(true);
-      if (!sheetLessons) {
-        if (showToastMsg && typeof window.showToast === 'function') {
-          window.showToast('Не удалось загрузить уроки. Проверьте публикацию таблицы.', 'error');
-        }
-        return false;
-      }
-
-      // Ищем массив уроков в глобальной области
-      const candidates = ['lessons', 'tasks', 'userLessons', 'state'];
-      let target = null, targetName = null;
-      for (const name of candidates) {
-        if (Array.isArray(window[name])) { target = window[name]; targetName = name; break; }
-        if (window[name] && Array.isArray(window[name].lessons)) {
-          target = window[name].lessons; targetName = name + '.lessons'; break;
-        }
-      }
-
-      if (target) {
-        const merged = mergeLessons(target, sheetLessons);
-        target.length = 0;
-        merged.forEach(x => target.push(x));
-        console.log(`[Lessons] Слито в ${targetName}: ${merged.length} уроков`);
-      } else {
-        console.warn('[Lessons] Массив уроков не найден. Данные в window.LessonsSync.last');
-      }
-      window.LessonsSync.last = sheetLessons;
-
-      // Рендер
-      ['render', 'renderAll', 'renderTasks', 'renderLessons', 'saveData', 'updateStats'].forEach(fn => {
-        if (typeof window[fn] === 'function') { try { window[fn](); } catch (e) { console.warn(fn, e); } }
-      });
-
-      if (showToastMsg && typeof window.showToast === 'function') {
-        window.showToast(`Уроки обновлены: ${sheetLessons.length}`, 'success');
-      }
-      return true;
-    } finally {
-      isSyncing = false;
+    const sheetLessons = await loadLessonsFromSheet(true);
+    if (!sheetLessons) {
+      if (window.showToast) window.showToast('Ошибка загрузки уроков', 'error');
+      return;
     }
+
+    // 1. Ищем массив с уроками (где есть объекты с .title или .name)
+    let targetArray = null;
+    for (let key in window) {
+      try {
+        if (Array.isArray(window[key]) && window[key].length > 0 && typeof window[key][0] === 'object' && ('title' in window[key][0] || 'name' in window[key][0])) {
+          targetArray = window[key]; break;
+        }
+      } catch (e) {}
+    }
+    // Если массив пустой, ищем по очевидным именам
+    if (!targetArray) {
+      targetArray = window.lessons || window.tasks || window.userLessons;
+    }
+
+    if (targetArray) {
+      const locals = targetArray.filter(l => l && !String(l.id).startsWith('sheet-'));
+      const merged = locals.concat(sheetLessons);
+      targetArray.length = 0;
+      merged.forEach(x => targetArray.push(x));
+      console.log('[Lessons] Данные успешно обновлены в массиве.');
+    } else {
+      console.warn('[Lessons] Не удалось найти массив уроков. Данные сохранены в window.LessonsSync.last');
+      window.LessonsSync.last = sheetLessons;
+    }
+
+    // 2. Ищем функцию рендера (которая рисует экран) и вызываем её
+    let rendered = false;
+    const renderNames = ['render', 'renderAll', 'renderTasks', 'renderLessons', 'draw', 'drawLessons', 'updateUI', 'updateList'];
+    
+    for (let name of renderNames) {
+      if (typeof window[name] === 'function') {
+        try { window[name](); rendered = true; console.log(`[Lessons] Вызвана функция: ${name}()`); } catch (e) {}
+      }
+    }
+
+    // Если функции не нашлись, пробуем найти их через глобальные объекты
+    if (!rendered) {
+      for (let key in window) {
+        try {
+          const obj = window[key];
+          if (obj && typeof obj === 'object' && typeof obj.render === 'function') {
+            obj.render(); rendered = true; console.log(`[Lessons] Вызван метод: ${key}.render()`);
+          }
+        } catch(e) {}
+      }
+    }
+
+    // Если вообще ничего не нашли — просто перезагружаем страницу, чтобы данные подхватились из localStorage
+    if (!rendered) {
+      console.log('[Lessons] Не удалось найти функцию рендера. Перезагрузка страницы...');
+      if (typeof window.saveData === 'function') window.saveData();
+      location.reload();
+    }
+
+    if (showToastMsg && window.showToast) window.showToast('Уроки обновлены!', 'success');
   }
 
-  // ---------- Публичный API ----------
-  window.LessonsSync = {
-    sync: syncNow,
-    load: () => loadLessonsFromSheet(true),
-    merge: mergeLessons,
-    parseDate,
-    toISODate,
-    parseList,
-    last: null
-  };
+  window.LessonsSync = { sync: syncNow, last: null };
 
-  // ---------- Автовставка кнопки в топбар ----------
-  function injectRefreshButton() {
-    const topbarActions = document.querySelector('.topbar-actions');
-    if (!topbarActions || document.getElementById('refreshLessonsBtn')) return;
-
-    const btn = document.createElement('button');
-    btn.className = 'icon-btn';
-    btn.id = 'refreshLessonsBtn';
-    btn.title = 'Обновить уроки из Google Таблиц';
-    btn.innerHTML = `
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M23 4v6h-6M1 20v-6h6"></path>
-        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-      </svg>`;
-    btn.addEventListener('click', async () => {
-      btn.style.opacity = '0.5';
-      btn.disabled = true;
-      await syncNow(true);
-      btn.style.opacity = '';
-      btn.disabled = false;
-    });
-
-    const addBtn = topbarActions.querySelector('.btn-add-top');
-    if (addBtn) topbarActions.insertBefore(btn, addBtn);
-    else topbarActions.appendChild(btn);
-  }
-
-  // ---------- Автозапуск ----------
+  // Автовставка кнопки
   document.addEventListener('DOMContentLoaded', () => {
-    injectRefreshButton();
-    syncNow(false);
-    setInterval(() => syncNow(false), 5 * 60 * 1000); // каждые 5 минут
+    const tb = document.querySelector('.topbar-actions');
+    if (tb && !document.getElementById('refreshLessonsBtn')) {
+      const btn = document.createElement('button');
+      btn.className = 'icon-btn';
+      btn.id = 'refreshLessonsBtn';
+      btn.title = 'Обновить из Google Таблиц';
+      btn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>`;
+      btn.onclick = () => { btn.style.opacity = '0.5'; syncNow(true).then(()=>btn.style.opacity=''); };
+      const addBtn = tb.querySelector('.btn-add-top');
+      if (addBtn) tb.insertBefore(btn, addBtn); else tb.appendChild(btn);
+    }
+    setTimeout(() => syncNow(false), 1000); // Автозапуск
   });
 })();
 </script>
