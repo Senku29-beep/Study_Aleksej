@@ -1173,6 +1173,13 @@
       <button class="icon-btn" id="themeToggle" title="Сменить тему">
         <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
       </button>
+      <button class="btn-primary btn-add-top" onclick="toggleAddForm()" id="addTopBtn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"/>
+          <line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        Добавить
+      </button>
       <button class="icon-btn" id="helpToggle" title="Обучение">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </button>
@@ -1598,7 +1605,7 @@ async function syncWithSheet(showToastOnSuccess = false) {
     const buf = await res.arrayBuffer();
     const text = new TextDecoder('utf-8').decode(buf);
     if (text.trim().startsWith('<')) throw new Error('Google вернул HTML вместо CSV.');
-    
+
     const rows = parseCSV(text);
     if (rows.length < 2) throw new Error('В таблице нет данных.');
     const sheetLessons = rows.slice(1).map((cols, i) => rowToLesson(cols, i)).filter(l => l.title);
@@ -3893,6 +3900,11 @@ document.addEventListener('DOMContentLoaded', () => {
   updateCountdowns();
   setInterval(updateCountdowns, 60000);
 });
+
+function toggleAddForm() {
+  const form = document.getElementById('addForm');
+  if (form) form.classList.toggle('open');
+}
 </script>
 </body>
 </html>
