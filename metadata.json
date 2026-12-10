@@ -1,0 +1,8 @@
+{
+  "name": "Учёба — планер и трекер ЕГЭ",
+  "description": "Современный учебный планер с канбан-доской, календарём, фокус-таймером, трекером пробников ЕГЭ, аналитикой и синхронизацией с Google Таблицами и Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
