@@ -5,7 +5,6 @@ import {
   Building2,
   Calendar as CalendarIcon,
   CheckSquare,
-  Layers,
   ListChecks,
   RotateCw,
   Settings,
@@ -23,7 +22,6 @@ interface SidebarProps {
   onSelectSubjectFilter: (subj: SubjectKey | '') => void;
   lessons: Lesson[];
   dueReviewCount: number;
-  dueFlashcardsCount: number;
   profile: UserProfile;
   onOpenSettings: () => void;
   mobileOpen: boolean;
@@ -41,7 +39,6 @@ const NAV_GROUPS: {
       { id: 'calendar', label: 'Календарь', icon: CalendarIcon },
       { id: 'review', label: 'Повторение', icon: RotateCw },
       { id: 'materials', label: 'Материалы', icon: BookOpen },
-      { id: 'flashcards', label: 'Карточки', icon: Layers },
     ],
   },
   {
@@ -62,7 +59,6 @@ export function Sidebar({
   onSelectSubjectFilter,
   lessons,
   dueReviewCount,
-  dueFlashcardsCount,
   profile,
   onOpenSettings,
   mobileOpen,
@@ -124,7 +120,7 @@ export function Sidebar({
                       onSelectTab(item.id);
                       onCloseMobile();
                     }}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                    className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap lg:min-h-0 lg:py-1.5 ${
                       active
                         ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -142,11 +138,6 @@ export function Sidebar({
                     {item.id === 'review' && dueReviewCount > 0 && (
                       <span className="font-mono text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                         {dueReviewCount}
-                      </span>
-                    )}
-                    {item.id === 'flashcards' && dueFlashcardsCount > 0 && (
-                      <span className="font-mono text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {dueFlashcardsCount}
                       </span>
                     )}
                   </button>
@@ -207,14 +198,13 @@ export function Sidebar({
                     if (
                       activeTab !== 'planner' &&
                       activeTab !== 'review' &&
-                      activeTab !== 'materials' &&
-                      activeTab !== 'flashcards'
+                      activeTab !== 'materials'
                     ) {
                       onSelectTab('planner');
                     }
                     onCloseMobile();
                   }}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  className={`flex min-h-[40px] w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors lg:min-h-0 ${
                     isSelected
                       ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                       : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200'
@@ -294,7 +284,7 @@ export function Sidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 h-full w-72 border-r border-slate-200 shadow-xl dark:border-slate-800">
+          <div className="relative z-10 h-full w-72 max-w-[85vw] overflow-y-auto border-r border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
             {sidebarContent}
           </div>
         </div>
