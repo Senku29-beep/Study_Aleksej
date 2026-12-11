@@ -316,17 +316,29 @@ async function startServer() {
       return;
     }
 
-    if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'docs.google.com') {
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      !(
+        parsedUrl.hostname === 'docs.google.com' ||
+        parsedUrl.hostname === 'spreadsheets.google.com'
+      )
+    ) {
       res.status(400).json({ error: 'Разрешены только ссылки docs.google.com' });
       return;
     }
 
-    parsedUrl.searchParams.set('t', String(Date.now()));
+    parsedUrl.searchParams.set('_cb', String(Date.now()));
 
     try {
       const upstream = await fetch(parsedUrl.toString(), {
         cache: 'no-store',
         redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+          Accept: 'text/csv,text/plain;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+        },
         signal: AbortSignal.timeout(15000),
       });
       if (!upstream.ok) {
