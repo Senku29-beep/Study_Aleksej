@@ -120,7 +120,7 @@ export function ReviewView({
         {/* Quick Add Mistake / Topic Form */}
         <section
           data-tour="review-board"
-          className="winter-top-block rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+          className="winter-top-block rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
         >
           <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Добавить ошибку, формулу или сложную тему
@@ -174,12 +174,12 @@ export function ReviewView({
 
         {/* Mistakes & Topics Spaced Repetition List */}
         <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
             <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
               Журнал ошибок и повторений
             </h3>
 
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
               <button
                 type="button"
                 onClick={() => setFilterMode('due')}
@@ -234,7 +234,7 @@ export function ReviewView({
                 return (
                   <div
                     key={m.id}
-                    className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between"
+                    className="flex flex-col gap-3 px-3.5 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:px-5 sm:py-4"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -340,7 +340,7 @@ export function ReviewView({
         </section>
 
         {/* Lessons Spaced Repetition */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
               Повторение пройденных уроков
@@ -407,7 +407,7 @@ export function ReviewView({
 
       {/* Right Rail: Weak Tasks from Exams */}
       <aside className="space-y-4 lg:sticky lg:top-20">
-        <section className="winter-top-block rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="winter-top-block rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Из пробников ЕГЭ
           </h3>
