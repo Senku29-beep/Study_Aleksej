@@ -27,8 +27,10 @@ import type {
 import { addDays, formatDate, formatDuration, getSubjectInfo, todayISO } from '../utils/helpers';
 import {
   buildSmartWindowPlan,
-  computeFreeWindowsForDay,
+  computeFreeWindowsForDate,
   formatWindowEndHHMM,
+  getBlockSlicesForWeekday,
+  getLessonSlicesForDate,
   minutesToHHMM,
   timeToMinutes,
   weekdayIndexFromISO,
@@ -129,36 +131,56 @@ interface PositionedGridEvent {
   endMin: number;
   col: number;
   cols: number;
+  isContinuation?: boolean;
+  continuesToNextDay?: boolean;
+  carriedOffsetMin?: number;
+  fullEndTimeLabel?: string;
   block?: WeeklyBlock;
   lesson?: Lesson;
 }
 
 function layoutDayEvents(
-  dayBlocks: WeeklyBlock[],
-  dayLessons: Lesson[]
+  targetIso: string,
+  allBlocks: WeeklyBlock[],
+  allLessons: Lesson[]
 ): { timed: PositionedGridEvent[]; untimed: Lesson[] } {
   const untimed: Lesson[] = [];
   const raw: Omit<PositionedGridEvent, 'col' | 'cols'>[] = [];
+  const wdIdx = weekdayIndexFromISO(targetIso);
 
-  for (const b of dayBlocks) {
-    const s = Math.max(CAL_START_MIN, timeToMinutes(b.startTime));
-    const parsedEnd =
-      b.endTime === '23:59' || (b.endTime === '00:00' && s > 0)
-        ? CAL_END_MIN
-        : timeToMinutes(b.endTime);
-    const e = Math.min(CAL_END_MIN, parsedEnd);
-    if (e <= s) continue;
+  for (const bs of getBlockSlicesForWeekday(allBlocks, wdIdx)) {
+    const b = bs.block;
     raw.push({
-      id: `blk_${b.id}`,
+      id: bs.isContinuation ? `blk_${b.id}_cont` : `blk_${b.id}`,
       rawId: b.id,
       kind: 'block',
-      startMin: s,
-      endMin: Math.max(s + 15, e),
+      startMin: bs.startMin,
+      endMin: Math.max(bs.startMin + 15, bs.endMin),
+      isContinuation: bs.isContinuation,
+      continuesToNextDay: bs.continuesToNextDay,
+      fullEndTimeLabel: formatClockEnd(bs.rawEndMin % CAL_END_MIN || CAL_END_MIN),
       block: b,
     });
   }
 
-  for (const l of dayLessons) {
+  for (const ls of getLessonSlicesForDate(allLessons, targetIso)) {
+    const l = ls.lesson;
+    raw.push({
+      id: ls.isContinuation ? `les_${l.id}_cont_${targetIso}` : `les_${l.id}`,
+      rawId: l.id,
+      kind: 'lesson',
+      startMin: ls.startMin,
+      endMin: Math.max(ls.startMin + 15, ls.endMin),
+      isContinuation: ls.isContinuation,
+      continuesToNextDay: ls.continuesToNextDay,
+      carriedOffsetMin: ls.carriedOffsetMin,
+      fullEndTimeLabel: ls.fullEndTimeLabel,
+      lesson: l,
+    });
+  }
+
+  for (const l of allLessons) {
+    if (l.date !== targetIso) continue;
     if (!l.startTime) {
       untimed.push(l);
       continue;
@@ -166,19 +188,7 @@ function layoutDayEvents(
     const parsedStart = timeToMinutes(l.startTime);
     if (isNaN(parsedStart) || parsedStart < CAL_START_MIN || parsedStart >= CAL_END_MIN) {
       untimed.push(l);
-      continue;
     }
-    const s = parsedStart;
-    const dur = Math.max(15, Number(l.duration) || 40);
-    const e = Math.min(CAL_END_MIN, s + dur);
-    raw.push({
-      id: `les_${l.id}`,
-      rawId: l.id,
-      kind: 'lesson',
-      startMin: s,
-      endMin: Math.max(s + 15, e),
-      lesson: l,
-    });
   }
 
   raw.sort(
@@ -287,6 +297,7 @@ export function CalendarView({
 
   // Resize & drag-create state (Google Calendar style)
   const [resizing, setResizing] = useState<{
+    evId: string;
     kind: 'lesson' | 'block';
     id: string;
     startMin: number;
@@ -352,8 +363,8 @@ export function CalendarView({
         .slice()
         .sort((a, b) => a.startTime.localeCompare(b.startTime));
       const dayLessons = lessons.filter((l) => l.date === cursorIso);
-      const freeWindows = computeFreeWindowsForDay(dayBlocks, dayLessons, 45);
-      const layout = layoutDayEvents(dayBlocks, dayLessons);
+      const freeWindows = computeFreeWindowsForDate(cursorIso, blocks, lessons, 45);
+      const layout = layoutDayEvents(cursorIso, blocks, lessons);
       return [
         {
           idx: wdIdx,
@@ -379,8 +390,8 @@ export function CalendarView({
         .slice()
         .sort((a, b) => a.startTime.localeCompare(b.startTime));
       const dayLessons = lessons.filter((l) => l.date === iso);
-      const freeWindows = computeFreeWindowsForDay(dayBlocks, dayLessons, 45);
-      const layout = layoutDayEvents(dayBlocks, dayLessons);
+      const freeWindows = computeFreeWindowsForDate(iso, blocks, lessons, 45);
+      const layout = layoutDayEvents(iso, blocks, lessons);
       return {
         idx: i,
         weekday: WEEKDAYS_SHORT[i],
@@ -402,28 +413,25 @@ export function CalendarView({
     let totalWeeklyBusyMin = 0;
     let totalBaseFreeMin = 0;
     let totalDaytimeBaseFreeMin = 0;
+    const activeLessons = lessons.filter((l) => l.status !== 'done');
 
     for (let i = 0; i < 7; i++) {
       const iso = addDays(mondayIso, i);
-      const dayBlocks = blocks.filter((b) => b.weekday === i);
-      const dayLessons = lessons.filter((l) => l.date === iso);
-      const freeWindows = computeFreeWindowsForDay(dayBlocks, dayLessons, 45);
+      const freeWindows = computeFreeWindowsForDate(iso, blocks, lessons, 45);
       totalWeeklyFreeMin += freeWindows.reduce((acc, w) => acc + w.durationMin, 0);
 
-      const blocksMin = dayBlocks.reduce((acc, b) => {
-        const s = timeToMinutes(b.startTime);
-        const e =
-          b.endTime === '23:59' || (b.endTime === '00:00' && s > 0)
-            ? CAL_END_MIN
-            : timeToMinutes(b.endTime);
-        return acc + Math.max(0, e - s);
-      }, 0);
-      const plannedMin = dayLessons
-        .filter((l) => l.status !== 'done')
+      const blockSlices = getBlockSlicesForWeekday(blocks, i);
+      const blocksMin = blockSlices.reduce((acc, bs) => acc + Math.max(0, bs.endMin - bs.startMin), 0);
+      const timedSliceMin = getLessonSlicesForDate(activeLessons, iso).reduce(
+        (acc, ls) => acc + Math.max(0, ls.endMin - ls.startMin),
+        0
+      );
+      const untimedPlannedMin = activeLessons
+        .filter((l) => l.date === iso && !l.startTime)
         .reduce((acc, l) => acc + (Number(l.duration) || 40), 0);
-      totalWeeklyBusyMin += blocksMin + plannedMin;
+      totalWeeklyBusyMin += blocksMin + timedSliceMin + untimedPlannedMin;
 
-      const baseFree = computeFreeWindowsForDay(dayBlocks, [], 45);
+      const baseFree = computeFreeWindowsForDate(iso, blocks, [], 45);
       totalBaseFreeMin += baseFree.reduce((acc, w) => acc + w.durationMin, 0);
       // Suggested study capacity keeps realistic waking hours (08:00–22:30)
       const daytimeFreeMin = baseFree.reduce((acc, w) => {
@@ -460,7 +468,7 @@ export function CalendarView({
       day: number;
       iso: string;
       other: boolean;
-      items: Lesson[];
+      items: { key: string; lesson: Lesson; timeBadge?: string; isContinuation?: boolean }[];
       blocksCount: number;
       freeMin: number;
     }[] = [];
@@ -477,12 +485,26 @@ export function CalendarView({
     const buildMeta = (iso: string, other: boolean) => {
       if (other) return { items: [], blocksCount: 0, freeMin: 0 };
       const wd = weekdayIndexFromISO(iso);
-      const dayBlocks = blocks.filter((b) => b.weekday === wd);
       const dayLessons = sortLessons(lessons.filter((l) => l.date === iso));
-      const freeWin = computeFreeWindowsForDay(dayBlocks, dayLessons, 45);
+      const carryoverSlices = getLessonSlicesForDate(lessons, iso).filter((s) => s.isContinuation);
+      const items = [
+        ...carryoverSlices.map((s) => ({
+          key: `carry_${s.lesson.id}_${iso}`,
+          lesson: s.lesson,
+          timeBadge: `↪00:00–${formatClockEnd(s.endMin)}`,
+          isContinuation: true,
+        })),
+        ...dayLessons.map((l) => ({
+          key: l.id,
+          lesson: l,
+          timeBadge: l.startTime,
+          isContinuation: false,
+        })),
+      ];
+      const freeWin = computeFreeWindowsForDate(iso, blocks, lessons, 45);
       return {
-        items: dayLessons,
-        blocksCount: dayBlocks.length,
+        items,
+        blocksCount: getBlockSlicesForWeekday(blocks, wd).length,
         freeMin: freeWin.reduce((acc, w) => acc + w.durationMin, 0),
       };
     };
@@ -558,7 +580,7 @@ export function CalendarView({
   const handleBlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = blockTitle.trim();
-    if (!trimmed || timeToMinutes(blockEndTime) <= timeToMinutes(blockStartTime)) return;
+    if (!trimmed || timeToMinutes(blockEndTime) === timeToMinutes(blockStartTime)) return;
     onAddBlocks(selectedDays, {
       title: trimmed,
       startTime: blockStartTime,
@@ -617,16 +639,18 @@ export function CalendarView({
 
   const startResizeEvent = (
     e: React.PointerEvent,
+    evId: string,
     kind: 'lesson' | 'block',
     rawId: string,
     startMin: number,
-    initialEndMin: number
+    initialEndMin: number,
+    carriedOffsetMin = 0
   ) => {
     e.stopPropagation();
     e.preventDefault();
 
     let latestEnd = Math.max(startMin + 15, initialEndMin);
-    setResizing({ kind, id: rawId, startMin, endMin: latestEnd });
+    setResizing({ evId, kind, id: rawId, startMin, endMin: latestEnd });
 
     const onMove = (ev: PointerEvent) => {
       const gridRect = gridBodyRef.current?.getBoundingClientRect();
@@ -643,8 +667,11 @@ export function CalendarView({
       setResizing(null);
       suppressClickUntilRef.current = Date.now() + 250;
 
-      const newDuration = Math.max(15, latestEnd - startMin);
       if (kind === 'lesson') {
+        const newDuration =
+          carriedOffsetMin > 0
+            ? Math.max(15, carriedOffsetMin + latestEnd)
+            : Math.max(15, latestEnd - startMin);
         onResizeLesson(rawId, newDuration);
         onShowToast?.(`Длительность: ${formatDuration(newDuration)}`, { type: 'info' });
       } else {
@@ -956,7 +983,7 @@ export function CalendarView({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="time"
                 required
@@ -972,6 +999,11 @@ export function CalendarView({
                 onChange={(e) => setBlockEndTime(e.target.value)}
                 className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:[color-scheme:dark]"
               />
+              {timeToMinutes(blockEndTime) < timeToMinutes(blockStartTime) && (
+                <span className="font-mono text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {blockEndTime === '00:00' ? 'до 00:00' : `→ след. день (${blockEndTime})`}
+                </span>
+              )}
               <button
                 type="submit"
                 className="h-9 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950"
@@ -1254,15 +1286,22 @@ export function CalendarView({
                       </div>
 
                       <div className="min-w-0 space-y-1">
-                        {c.items.slice(0, 3).map((l) => {
+                        {c.items.slice(0, 3).map((item) => {
+                          const l = item.lesson;
                           const subj = l.subjects[0] ? getSubjectInfo(l.subjects[0]) : null;
                           return (
                             <button
-                              key={l.id}
+                              key={item.key}
                               type="button"
-                              draggable
-                              title={l.title}
-                              onDragStart={() => setDragId(l.id)}
+                              draggable={!item.isContinuation}
+                              title={
+                                item.isContinuation
+                                  ? `Продолжение со вчера: ${l.title}`
+                                  : l.title
+                              }
+                              onDragStart={() => {
+                                if (!item.isContinuation) setDragId(l.id);
+                              }}
                               onDragEnd={() => {
                                 setDragId(null);
                                 setDropDay(null);
@@ -1271,13 +1310,17 @@ export function CalendarView({
                                 e.stopPropagation();
                                 onOpenLessonDetail(l);
                               }}
-                              className={`flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-slate-200 bg-white px-1.5 py-1 text-left text-[11px] font-medium text-slate-800 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800/50 ${
+                              className={`flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md border bg-white px-1.5 py-1 text-left text-[11px] font-medium text-slate-800 hover:bg-slate-50/70 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800/50 ${
+                                item.isContinuation
+                                  ? 'border-dashed border-emerald-400/70 dark:border-emerald-500/40'
+                                  : 'border-slate-200 dark:border-slate-800'
+                              } ${
                                 l.status === 'done' ? 'opacity-50 line-through' : ''
                               }`}
                             >
-                              {l.startTime && (
+                              {item.timeBadge && (
                                 <span className="shrink-0 font-mono text-[9px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                                  {l.startTime}
+                                  {item.timeBadge}
                                 </span>
                               )}
                               {subj && (
@@ -1699,11 +1742,8 @@ export function CalendarView({
 
                         {/* Timed Events (Recurring Weekly Blocks + Scheduled Lessons) */}
                         {day.timed.map((ev) => {
-                          const isBeingResized =
-                            resizing &&
-                            resizing.kind === ev.kind &&
-                            resizing.id === ev.rawId;
-                          const effectiveEndMin = isBeingResized ? resizing.endMin : ev.endMin;
+                          const isBeingResized = Boolean(resizing && resizing.evId === ev.id);
+                          const effectiveEndMin = isBeingResized && resizing ? resizing.endMin : ev.endMin;
                           const top = (ev.startMin / 60) * HOUR_HEIGHT;
                           const height = Math.max(
                             22,
@@ -1713,6 +1753,10 @@ export function CalendarView({
                           const widthPct = (1 / ev.cols) * 100;
                           const compact = height < 42;
                           const durMin = effectiveEndMin - ev.startMin;
+                          const timeRangeStr = `${ev.isContinuation ? '↪ ' : ''}${minutesToHHMM(ev.startMin)}–${formatClockEnd(effectiveEndMin)}${ev.continuesToNextDay && !isBeingResized ? ' →' : ''}`;
+                          const seamClass = `${ev.isContinuation ? 'rounded-t-none border-t-dashed' : ''} ${
+                            ev.continuesToNextDay ? 'rounded-b-none border-b-dashed' : ''
+                          }`;
 
                           if (ev.kind === 'block' && ev.block) {
                             const b = ev.block;
@@ -1729,7 +1773,14 @@ export function CalendarView({
                                   width: `calc(${widthPct}% - 6px)`,
                                 }}
                                 onClick={(e) => e.stopPropagation()}
-                                className={`group/ev absolute z-10 flex flex-col overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors ${
+                                title={
+                                  ev.isContinuation
+                                    ? `Продолжение со вчера (${b.startTime}–${b.endTime}) · ${b.title}`
+                                    : ev.continuesToNextDay
+                                      ? `${b.startTime}–${b.endTime} (переход за 00:00) · ${b.title}`
+                                      : `${b.startTime}–${b.endTime} · ${b.title}`
+                                }
+                                className={`group/ev absolute z-10 flex flex-col overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors ${seamClass} ${
                                   isBeingResized
                                     ? 'border-emerald-500 bg-slate-100 ring-1 ring-emerald-500/40 dark:bg-slate-800'
                                     : 'border-slate-200/90 bg-slate-100/95 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/95 dark:hover:border-slate-600'
@@ -1742,7 +1793,7 @@ export function CalendarView({
                                       style={{ backgroundColor: dotColor }}
                                     />
                                     <span className="truncate font-mono text-[10px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                                      {minutesToHHMM(ev.startMin)}–{formatClockEnd(effectiveEndMin)}
+                                      {timeRangeStr}
                                     </span>
                                   </div>
                                   <button
@@ -1761,28 +1812,35 @@ export function CalendarView({
                                   <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
                                     {isBeingResized
                                       ? formatDuration(durMin)
-                                      : subj
-                                        ? subj.label
-                                        : KIND_LABELS[b.kind].label}
+                                      : ev.continuesToNextDay
+                                        ? `до ${b.endTime} след. дня`
+                                        : ev.isContinuation
+                                          ? `продолж. (с ${b.startTime})`
+                                          : subj
+                                            ? subj.label
+                                            : KIND_LABELS[b.kind].label}
                                   </div>
                                 )}
 
                                 {/* Bottom Edge Resize Handle */}
-                                <div
-                                  onPointerDown={(e) =>
-                                    startResizeEvent(
-                                      e,
-                                      'block',
-                                      b.id,
-                                      ev.startMin,
-                                      effectiveEndMin
-                                    )
-                                  }
-                                  title="Потяните вниз или вверх, чтобы изменить длительность"
-                                  className="absolute right-0 bottom-0 left-0 flex h-2.5 cursor-ns-resize items-center justify-center"
-                                >
-                                  <span className="h-0.5 w-6 rounded-full bg-slate-400/60 opacity-70 transition-opacity sm:opacity-0 sm:group-hover/ev:opacity-100" />
-                                </div>
+                                {(!ev.continuesToNextDay || ev.isContinuation) && (
+                                  <div
+                                    onPointerDown={(e) =>
+                                      startResizeEvent(
+                                        e,
+                                        ev.id,
+                                        'block',
+                                        b.id,
+                                        ev.startMin,
+                                        effectiveEndMin
+                                      )
+                                    }
+                                    title="Потяните вниз или вверх, чтобы изменить длительность"
+                                    className="absolute right-0 bottom-0 left-0 flex h-2.5 cursor-ns-resize items-center justify-center"
+                                  >
+                                    <span className="h-0.5 w-6 rounded-full bg-slate-400/60 opacity-70 transition-opacity sm:opacity-0 sm:group-hover/ev:opacity-100" />
+                                  </div>
+                                )}
                               </div>
                             );
                           }
@@ -1796,9 +1854,9 @@ export function CalendarView({
                               <div
                                 key={ev.id}
                                 data-cal-event
-                                draggable={!resizing}
+                                draggable={!resizing && !ev.isContinuation}
                                 onDragStart={(e) => {
-                                  if (resizing) {
+                                  if (resizing || ev.isContinuation) {
                                     e.preventDefault();
                                     return;
                                   }
@@ -1827,8 +1885,16 @@ export function CalendarView({
                                   if (Date.now() < suppressClickUntilRef.current) return;
                                   onOpenLessonDetail(l);
                                 }}
-                                title={`${minutesToHHMM(ev.startMin)}–${formatClockEnd(effectiveEndMin)} · ${l.title}`}
-                                className={`group/ev absolute z-10 flex cursor-grab flex-col overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors active:cursor-grabbing ${
+                                title={
+                                  ev.isContinuation
+                                    ? `Продолжение с ${l.startTime} (до ${ev.fullEndTimeLabel}) · ${l.title}`
+                                    : ev.continuesToNextDay
+                                      ? `${l.startTime}–${ev.fullEndTimeLabel} (+след. день) · ${l.title}`
+                                      : `${minutesToHHMM(ev.startMin)}–${formatClockEnd(effectiveEndMin)} · ${l.title}`
+                                }
+                                className={`group/ev absolute z-10 flex flex-col overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors ${seamClass} ${
+                                  ev.isContinuation ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+                                } ${
                                   isBeingResized ? 'ring-1 ring-emerald-500/50' : ''
                                 } ${
                                   isDone
@@ -1854,7 +1920,7 @@ export function CalendarView({
                                       {isDone && <Check className="h-2.5 w-2.5 stroke-[3]" />}
                                     </button>
                                     <span className="truncate font-mono text-[10px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
-                                      {minutesToHHMM(ev.startMin)}–{formatClockEnd(effectiveEndMin)}
+                                      {timeRangeStr}
                                     </span>
                                     {subj && !isBeingResized && (
                                       <span
@@ -1866,7 +1932,7 @@ export function CalendarView({
                                     )}
                                     {isBeingResized && (
                                       <span className="shrink-0 font-mono text-[10px] font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                                        {formatDuration(durMin)}
+                                        {formatDuration((ev.carriedOffsetMin || 0) + durMin)}
                                       </span>
                                     )}
                                   </div>
@@ -1892,15 +1958,25 @@ export function CalendarView({
                                   {l.title}
                                 </div>
 
+                                {!compact && (ev.continuesToNextDay || ev.isContinuation) && (
+                                  <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                    {ev.continuesToNextDay
+                                      ? `до ${ev.fullEndTimeLabel} след. дня`
+                                      : `продолж. (с ${l.startTime})`}
+                                  </div>
+                                )}
+
                                 {/* Bottom Edge Resize Handle */}
                                 <div
                                   onPointerDown={(e) =>
                                     startResizeEvent(
                                       e,
+                                      ev.id,
                                       'lesson',
                                       l.id,
                                       ev.startMin,
-                                      effectiveEndMin
+                                      effectiveEndMin,
+                                      ev.carriedOffsetMin || 0
                                     )
                                   }
                                   title="Потяните вниз или вверх, чтобы изменить длительность"
