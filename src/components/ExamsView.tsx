@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Copy,
   Maximize2,
   Minimize2,
   Minus,
@@ -31,7 +32,14 @@ import {
   weightsTotal,
 } from '../constants/planner';
 import type { ExamAttempt, ExamsData, ExamSubjectKey, MistakeItem } from '../types/planner';
-import { formatDate, formatDateLong, generateId, playSound, todayISO } from '../utils/helpers';
+import {
+  formatDate,
+  formatDateLong,
+  generateExamsCsv,
+  generateId,
+  playSound,
+  todayISO,
+} from '../utils/helpers';
 
 interface ExamsViewProps {
   exams: ExamsData;
@@ -47,6 +55,7 @@ interface ExamsViewProps {
     specTitle: string,
     lostPoints: number
   ) => void;
+  onShowToast?: (msg: string, opts?: { type?: 'info' | 'success' | 'warning' | 'error' }) => void;
 }
 
 const EXAM_TIMER_STORAGE_KEY = 'ege_exam_timer_v1';
@@ -141,6 +150,7 @@ export function ExamsView({
   onSetGoal,
   onAddMistake,
   onScheduleWeakTask,
+  onShowToast,
 }: ExamsViewProps) {
   const [subject, setSubject] = useState<ExamSubjectKey>('russian');
   const [modalOpen, setModalOpen] = useState(false);
@@ -691,7 +701,7 @@ export function ExamsView({
     <div className="space-y-6">
       {/* Header & Subject Tabs */}
       <div data-tour="exams-header" className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
           {EXAM_SUBJECTS.map((s) => {
             const subAttempts = (exams[s.key]?.attempts || []).filter((a) => !a.planned);
             const subLatest = subAttempts.sort((a, b) => a.date.localeCompare(b.date))[
@@ -758,9 +768,10 @@ export function ExamsView({
           </button>
         </div>
       </div>
-{/* Live Таймер-экзамен & Хронометраж КИМ Panel */}
+
+      {/* Live Таймер-экзамен & Хронометраж КИМ Panel */}
       {kimOpen && (
-        <section className="animate-panel-enter rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="animate-panel-enter rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           {(() => {
             const budgetSec = examBudgetMinutes * 60;
             const remainingSec = budgetSec - kimTotalSeconds;
@@ -983,7 +994,7 @@ export function ExamsView({
       {/* Fullscreen «Экран экзамена» mode rendered directly into body without sidebar */}
       {examFullscreen &&
         createPortal(
-          <div className="fixed inset-0 z-[120] flex flex-col justify-between overflow-y-auto bg-slate-950 p-6 text-slate-100 sm:p-10">
+          <div className="fixed inset-0 z-[120] flex flex-col justify-between overflow-y-auto bg-slate-950 p-4 text-slate-100 sm:p-10">
           {(() => {
             const budgetSec = examBudgetMinutes * 60;
             const remainingSec = budgetSec - kimTotalSeconds;
@@ -1026,7 +1037,7 @@ export function ExamsView({
                       {isOver ? 'Превышение регламента' : 'До конца экзамена'}
                     </div>
                     <div
-                      className={`font-mono text-6xl font-extrabold tracking-tight tabular-nums sm:text-7xl ${
+                      className={`font-mono text-5xl font-extrabold tracking-tight tabular-nums sm:text-7xl ${
                         isOver
                           ? 'text-rose-400'
                           : remainingSec <= 30 * 60
@@ -1159,7 +1170,7 @@ export function ExamsView({
           {/* Left Column: Growth Chart + Tasks to Improve + History */}
           <div className="min-w-0 space-y-5">
             {completed.length > 0 ? (
-              <section className="winter-top-block rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <section className="winter-top-block rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-baseline gap-2.5">
@@ -1353,10 +1364,11 @@ export function ExamsView({
                 Запланировано пробников: {planned.length}. График роста появится после первого внесённого результата.
               </div>
             )}
-{/* Трекер заданий №1–27 по ошибкам + Хронометраж */}
+
+            {/* Трекер заданий №1–27 по ошибкам + Хронометраж */}
             <section
               data-tour="exams-tracker"
-              className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+              className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1882,13 +1894,51 @@ export function ExamsView({
 
             {/* Attempts History */}
             <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
                 <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                   История пробников · {subjectMeta.label}
                 </h3>
-                <span className="font-mono text-xs text-slate-400 tabular-nums">
-                  {listItems.length}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const csv = generateExamsCsv(exams);
+                      const fallbackDownload = () => {
+                        const blob = new Blob(['\ufeff' + csv], {
+                          type: 'text/csv;charset=utf-8;',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `ege-2027-exams-${todayISO()}.csv`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        onShowToast?.('CSV с пробниками скачан', { type: 'success' });
+                      };
+                      if (navigator.clipboard?.writeText) {
+                        navigator.clipboard.writeText(csv).then(
+                          () => {
+                            onShowToast?.(
+                              'Строки пробников (CSV) скопированы — вставьте в Google Таблицу',
+                              { type: 'success' }
+                            );
+                          },
+                          fallbackDownload
+                        );
+                      } else {
+                        fallbackDownload();
+                      }
+                    }}
+                    title="Скопировать все пробники в формате CSV для Google Таблицы"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>CSV в таблицу</span>
+                  </button>
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    {listItems.length}
+                  </span>
+                </div>
               </div>
 
               <div className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1909,12 +1959,17 @@ export function ExamsView({
 
                   return (
                     <div key={a.id} className="transition-colors hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
-                      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 sm:px-5 sm:py-3.5">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span className="text-sm font-semibold capitalize text-slate-900 dark:text-slate-100">
                               {formatDateLong(a.date)}
                             </span>
+                            {(a.source === 'sheet' || a.id.startsWith('sheet-ex-')) && (
+                              <span className="text-xs font-medium text-sky-600 dark:text-sky-400">
+                                · из таблицы
+                              </span>
+                            )}
                             {isBest && (
                               <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                                 · лучший
@@ -2057,7 +2112,7 @@ export function ExamsView({
 
           {/* Right Rail: Readiness + Best Attempt + Mini Calendar */}
           <aside className="space-y-4 lg:sticky lg:top-20">
-            <section className="winter-top-block rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <section className="winter-top-block rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                 Готовность к экзамену
               </h3>
@@ -2239,17 +2294,18 @@ export function ExamsView({
           </aside>
         </div>
       )}
-{/* Score Recording Modal (Strictly Sequential Order №1 -> №N) */}
+
+      {/* Score Recording Modal (Strictly Sequential Order №1 -> №N) */}
       {modalOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4"
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-2.5 sm:p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget) setModalOpen(false);
             }}
           >
-          <div className="animate-modal-enter flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+          <div className="animate-modal-enter flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-slate-800">
               <h3 className="font-display truncate text-base font-bold text-slate-900 dark:text-slate-100">
                 {editingId ? 'Редактировать пробник' : 'Запись пробника'} · {subjectMeta.label}{' '}
                 <span className="font-mono text-xs font-normal text-slate-400">
@@ -2266,7 +2322,7 @@ export function ExamsView({
               </button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+            <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
               {/* Date + Result/Planned */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -2607,7 +2663,7 @@ export function ExamsView({
                                             prev.map((x, i) => (i === idx ? (isFull ? 0 : 1) : x))
                                           )
                                         }
-                                        className={`flex w-[74px] flex-col items-center justify-center rounded-xl border py-2 transition-colors ${
+                                        className={`flex w-[calc(25%-0.375rem)] min-w-[60px] flex-col items-center justify-center rounded-xl border py-2 transition-colors sm:w-[74px] ${
                                           isFull
                                             ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:border-emerald-500/60 dark:bg-emerald-500/15 dark:text-emerald-300'
                                             : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:border-slate-700'
@@ -2900,7 +2956,7 @@ export function ExamsView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 bg-slate-50/70 px-6 py-4 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-950/60">
               {formMode === 'result' ? (
                 <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
                   <div>
