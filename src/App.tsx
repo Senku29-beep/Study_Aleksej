@@ -365,6 +365,7 @@ export default function App() {
               driveNeedsAuth={store.driveNeedsAuth}
               driveUserEmail={store.driveUserEmail}
               isDriveSyncing={store.isDriveSyncing}
+              driveSyncError={store.driveSyncError}
               onSubjectFilterChange={setSubjectFilter}
               onAddMaterial={store.addMaterial}
               onRemoveMaterial={store.removeMaterial}
@@ -553,6 +554,7 @@ export default function App() {
         isSyncing={store.isSyncing}
         sheetsSyncError={store.sheetsSyncError}
         isDriveSyncing={store.isDriveSyncing}
+        driveSyncError={store.driveSyncError}
         driveNeedsAuth={store.driveNeedsAuth}
         driveUserEmail={store.driveUserEmail}
         winterMode={store.winterMode}
