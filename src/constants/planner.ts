@@ -20,7 +20,6 @@ export const STORAGE_KEYS = {
   MISTAKES: 'mistakes_v1',
   MATERIALS: 'materials_v1',
   MATERIAL_FOLDERS: 'material_folders_v1',
-  FLASHCARDS: 'flashcards_v1',
   UNIVERSITIES: 'universities_v1',
   SCHEDULE: 'schedule_v1',
   CODIFIER: 'codifier_v2',
@@ -490,3 +489,5 @@ export const DEFAULT_CODIFIER_TOPICS: CodifierTopic[] = [
   { id: 'cod_inf_27_13', subject: 'informatics', section: '4. Информационные технологии', code: '4.1', title: 'Анализ данных и кластеризация точек (1 файл, 2027)', egeTaskNums: '№27', level: 'В', status: 'not_started' },
   { id: 'cod_inf_27_14', subject: 'informatics', section: '4. Информационные технологии', code: '4.2, 4.5–4.6', title: 'Электронные таблицы, базы данных и поиск в текстовом процессоре', egeTaskNums: '№3, 9, 10, 18', level: 'Б', status: 'not_started' },
 ];
+
+
