@@ -7,7 +7,6 @@ import {
   Clock,
   FileSpreadsheet,
   HelpCircle,
-  Layers,
   ListChecks,
   Maximize2,
   Moon,
@@ -122,17 +121,6 @@ export function CommandPalette({
         run: () => {
           onClose();
           onSelectTab('materials');
-        },
-      },
-      {
-        id: 'tab-flashcards',
-        group: 'Команды',
-        title: 'Открыть флеш-карточки',
-        subtitle: 'Формулы, ударения и словарные слова',
-        icon: Layers,
-        run: () => {
-          onClose();
-          onSelectTab('flashcards');
         },
       },
       {
@@ -345,7 +333,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/60 px-4 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/60 px-3 pt-[8vh] sm:px-4 sm:pt-[12vh]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -376,14 +364,14 @@ export function CommandPalette({
               }
             }}
             placeholder="Найти урок или выполнить команду…"
-            className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+            className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
           />
           <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 dark:border-slate-700 dark:bg-slate-800">
             ESC
           </kbd>
         </div>
 
-        <div className="max-h-96 overflow-y-auto p-2">
+        <div className="max-h-[65vh] overflow-y-auto p-2 sm:max-h-96">
           {items.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-400">Ничего не найдено</div>
           ) : (
