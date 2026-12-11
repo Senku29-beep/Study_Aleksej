@@ -28,6 +28,7 @@ import { addDays, formatDate, formatDuration, getSubjectInfo, todayISO } from '.
 import {
   buildSmartWindowPlan,
   computeFreeWindowsForDay,
+  formatWindowEndHHMM,
   minutesToHHMM,
   timeToMinutes,
   weekdayIndexFromISO,
@@ -97,14 +98,14 @@ const KIND_LABELS: Record<WeeklyBlockKind, { label: string; dot: string }> = {
 };
 
 const CAL_START_MIN = 0; // 00:00
-const CAL_END_MIN = 24 * 60; // 24:00 (23:59)
+const CAL_END_MIN = 24 * 60; // 24:00 (00:00 след. дня)
 const HOUR_HEIGHT = 48; // px per hour (24h * 48px = 1152px)
 const TOTAL_GRID_MIN = CAL_END_MIN - CAL_START_MIN;
 const GRID_HEIGHT = (TOTAL_GRID_MIN / 60) * HOUR_HEIGHT;
 const HOUR_MARKS = Array.from({ length: 24 }, (_, i) => i); // 0..23
 
 function formatClockEnd(totalMin: number): string {
-  if (totalMin >= CAL_END_MIN) return '23:59';
+  if (totalMin >= CAL_END_MIN) return '00:00';
   return minutesToHHMM(totalMin);
 }
 
@@ -141,7 +142,10 @@ function layoutDayEvents(
 
   for (const b of dayBlocks) {
     const s = Math.max(CAL_START_MIN, timeToMinutes(b.startTime));
-    const parsedEnd = b.endTime === '23:59' ? CAL_END_MIN : timeToMinutes(b.endTime);
+    const parsedEnd =
+      b.endTime === '23:59' || (b.endTime === '00:00' && s > 0)
+        ? CAL_END_MIN
+        : timeToMinutes(b.endTime);
     const e = Math.min(CAL_END_MIN, parsedEnd);
     if (e <= s) continue;
     raw.push({
@@ -397,6 +401,7 @@ export function CalendarView({
     let totalWeeklyFreeMin = 0;
     let totalWeeklyBusyMin = 0;
     let totalBaseFreeMin = 0;
+    let totalDaytimeBaseFreeMin = 0;
 
     for (let i = 0; i < 7; i++) {
       const iso = addDays(mondayIso, i);
@@ -405,10 +410,14 @@ export function CalendarView({
       const freeWindows = computeFreeWindowsForDay(dayBlocks, dayLessons, 45);
       totalWeeklyFreeMin += freeWindows.reduce((acc, w) => acc + w.durationMin, 0);
 
-      const blocksMin = dayBlocks.reduce(
-        (acc, b) => acc + Math.max(0, timeToMinutes(b.endTime) - timeToMinutes(b.startTime)),
-        0
-      );
+      const blocksMin = dayBlocks.reduce((acc, b) => {
+        const s = timeToMinutes(b.startTime);
+        const e =
+          b.endTime === '23:59' || (b.endTime === '00:00' && s > 0)
+            ? CAL_END_MIN
+            : timeToMinutes(b.endTime);
+        return acc + Math.max(0, e - s);
+      }, 0);
       const plannedMin = dayLessons
         .filter((l) => l.status !== 'done')
         .reduce((acc, l) => acc + (Number(l.duration) || 40), 0);
@@ -416,10 +425,21 @@ export function CalendarView({
 
       const baseFree = computeFreeWindowsForDay(dayBlocks, [], 45);
       totalBaseFreeMin += baseFree.reduce((acc, w) => acc + w.durationMin, 0);
+      // Suggested study capacity keeps realistic waking hours (08:00–22:30)
+      const daytimeFreeMin = baseFree.reduce((acc, w) => {
+        const ovStart = Math.max(8 * 60, w.startMin);
+        const ovEnd = Math.min(22 * 60 + 30, w.endMin);
+        return acc + Math.max(0, ovEnd - ovStart);
+      }, 0);
+      totalDaytimeBaseFreeMin += daytimeFreeMin;
     }
 
     const avgDailyBaseFreeMin = Math.round(totalBaseFreeMin / 7);
-    const suggestedDailyCap = Math.max(60, Math.round((avgDailyBaseFreeMin * 0.55) / 15) * 15);
+    const avgDailyDaytimeFreeMin = Math.round(totalDaytimeBaseFreeMin / 7);
+    const suggestedDailyCap = Math.max(
+      60,
+      Math.min(360, Math.round((avgDailyDaytimeFreeMin * 0.55) / 15) * 15)
+    );
     return {
       mondayIso,
       sundayIso: addDays(mondayIso, 6),
@@ -698,7 +718,7 @@ export function CalendarView({
   return (
     <div className="space-y-4">
       {/* Unified Google Calendar Toolbar */}
-      <div className="winter-top-block flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+      <div className="winter-top-block flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -815,25 +835,25 @@ export function CalendarView({
 
       {/* Compact Weekly Capacity Strip */}
       <div className="grid grid-cols-2 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
-        <div className="px-4 py-2.5">
+        <div className="px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Осталось окон</div>
           <div className="font-mono text-base font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
             {formatDuration(weekStats.totalWeeklyFreeMin) || '0м'}
           </div>
         </div>
-        <div className="px-4 py-2.5">
+        <div className="px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Занято (школа + уроки)</div>
           <div className="font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {formatDuration(weekStats.totalWeeklyBusyMin) || '0м'}
           </div>
         </div>
-        <div className="px-4 py-2.5">
+        <div className="px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Свободно/день (ср.)</div>
           <div className="font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {formatDuration(weekStats.avgDailyBaseFreeMin)}
           </div>
         </div>
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5">
           <div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Лимит дня</div>
             <div className="font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
@@ -962,7 +982,8 @@ export function CalendarView({
           </div>
         </form>
       )}
-{/* Smart Window Picker */}
+
+      {/* Smart Window Picker */}
       <section
         data-tour="calendar-smart"
         className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
@@ -1190,7 +1211,7 @@ export function CalendarView({
                         setViewMode('day');
                       }
                     }}
-                    className={`group flex min-h-[118px] min-w-0 flex-col justify-between overflow-hidden p-2 transition-colors ${
+                    className={`group flex min-h-[76px] min-w-0 flex-col justify-between overflow-hidden p-1 transition-colors sm:min-h-[118px] sm:p-2 ${
                       c.other
                         ? 'bg-slate-50/50 text-slate-400 dark:bg-slate-950/50 dark:text-slate-600'
                         : isToday
@@ -1201,7 +1222,7 @@ export function CalendarView({
                     }`}
                   >
                     <div>
-                      <div className="mb-1.5 flex items-center justify-between">
+                      <div className="mb-1 flex items-center justify-between sm:mb-1.5">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1225,7 +1246,7 @@ export function CalendarView({
                               onOpenNewLesson(c.iso);
                             }}
                             aria-label="Добавить урок на этот день"
-                            className="rounded p-0.5 text-slate-400 opacity-0 transition-opacity hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                            className="rounded p-0.5 text-slate-400 opacity-75 transition-opacity hover:bg-slate-200 hover:text-slate-700 sm:opacity-0 sm:group-hover:opacity-100 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -1301,15 +1322,15 @@ export function CalendarView({
         ) : (
           /* Google-Calendar 24-Hour Time Grid (00:00 – 23:59) */
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-            <div ref={gridScrollRef} className="max-h-[680px] overflow-x-auto overflow-y-auto">
-              <div className={viewMode === 'week' ? 'min-w-[820px]' : 'min-w-0'}>
+            <div ref={gridScrollRef} className="max-h-[70dvh] overflow-x-auto overflow-y-auto sm:max-h-[680px]">
+              <div className={viewMode === 'week' ? 'min-w-[620px] sm:min-w-[820px]' : 'min-w-0'}>
                 {/* Sticky Opaque Day Headers + Untimed Tray (z-30, never overlapped by scrolled grid) */}
                 <div className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
                   <div
                     className={`grid ${
                       viewMode === 'week'
-                        ? 'grid-cols-[56px_repeat(7,minmax(0,1fr))]'
-                        : 'grid-cols-[56px_minmax(0,1fr)]'
+                        ? 'grid-cols-[46px_repeat(7,minmax(0,1fr))] sm:grid-cols-[56px_repeat(7,minmax(0,1fr))]'
+                        : 'grid-cols-[46px_minmax(0,1fr)] sm:grid-cols-[56px_minmax(0,1fr)]'
                     }`}
                   >
                     <div className="flex flex-col items-center justify-center border-r border-slate-200 px-1 py-2 font-mono text-[10px] text-slate-400 dark:border-slate-800">
@@ -1382,7 +1403,7 @@ export function CalendarView({
                             type="button"
                             onClick={() => onOpenNewLesson(day.iso)}
                             aria-label={`Добавить урок на ${day.dayNum}`}
-                            className="absolute top-2 right-2 rounded p-1 text-slate-400 opacity-0 transition-opacity hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            className="absolute top-2 right-1.5 rounded p-1 text-slate-400 opacity-75 transition-opacity hover:bg-slate-100 hover:text-slate-700 sm:right-2 sm:opacity-0 sm:group-hover:opacity-100 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -1396,8 +1417,8 @@ export function CalendarView({
                     <div
                       className={`grid border-t border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950 ${
                         viewMode === 'week'
-                          ? 'grid-cols-[56px_repeat(7,minmax(0,1fr))]'
-                          : 'grid-cols-[56px_minmax(0,1fr)]'
+                          ? 'grid-cols-[46px_repeat(7,minmax(0,1fr))] sm:grid-cols-[56px_repeat(7,minmax(0,1fr))]'
+                          : 'grid-cols-[46px_minmax(0,1fr)] sm:grid-cols-[56px_minmax(0,1fr)]'
                       }`}
                     >
                       <div className="flex items-center justify-center border-r border-slate-200 px-1 py-1.5 text-center text-[9px] font-medium leading-tight text-slate-400 dark:border-slate-800">
@@ -1485,13 +1506,13 @@ export function CalendarView({
                   )}
                 </div>
 
-                {/* Isolated Hourly Grid Body (00:00 – 23:59, z-0 prevents bleeding over sticky header) */}
+                {/* Isolated Hourly Grid Body (00:00 – 00:00 след. дня, z-0 prevents bleeding over sticky header) */}
                 <div
                   ref={gridBodyRef}
                   className={`relative isolate z-0 grid select-none ${
                     viewMode === 'week'
-                      ? 'grid-cols-[56px_repeat(7,minmax(0,1fr))]'
-                      : 'grid-cols-[56px_minmax(0,1fr)]'
+                      ? 'grid-cols-[46px_repeat(7,minmax(0,1fr))] sm:grid-cols-[56px_repeat(7,minmax(0,1fr))]'
+                      : 'grid-cols-[46px_minmax(0,1fr)] sm:grid-cols-[56px_minmax(0,1fr)]'
                   }`}
                   style={{ height: GRID_HEIGHT }}
                 >
@@ -1503,7 +1524,7 @@ export function CalendarView({
                         <div
                           key={h}
                           style={{ top: h === 0 ? 3 : top }}
-                          className={`absolute right-2 font-mono text-[10px] font-medium tabular-nums text-slate-400 ${
+                          className={`absolute right-1.5 font-mono text-[10px] font-medium tabular-nums text-slate-400 sm:right-2 ${
                             h === 0 ? '' : '-translate-y-1/2'
                           }`}
                         >
@@ -1511,8 +1532,11 @@ export function CalendarView({
                         </div>
                       );
                     })}
-                    <div className="absolute right-2 bottom-1 font-mono text-[9px] font-medium tabular-nums text-slate-400/80">
-                      23:59
+                    <div
+                      title="00:00 следующего дня"
+                      className="absolute right-1.5 bottom-1 font-mono text-[9px] font-medium tabular-nums text-slate-400/80 sm:right-2"
+                    >
+                      00:00
                     </div>
                   </div>
 
@@ -1623,12 +1647,12 @@ export function CalendarView({
                                   onOpenNewLesson(day.iso, minutesToHHMM(w.startMin));
                                 }}
                                 style={{ top: top + 1, height }}
-                                title={`Свободное окно ${minutesToHHMM(w.startMin)}–${minutesToHHMM(w.endMin)} · нажмите, чтобы поставить урок`}
+                                title={`Свободное окно ${minutesToHHMM(w.startMin)}–${formatWindowEndHHMM(w.endMin)} · нажмите, чтобы поставить урок`}
                                 className="absolute right-1 left-1 z-0 flex flex-col justify-between overflow-hidden rounded-lg border border-dashed border-emerald-400/45 bg-emerald-500/[0.04] px-2 py-1 text-left transition-colors hover:border-emerald-500/70 hover:bg-emerald-500/[0.09] dark:border-emerald-500/30 dark:bg-emerald-500/[0.04] dark:hover:bg-emerald-500/[0.1]"
                               >
                                 <span className="flex items-center justify-between gap-1 font-mono text-[10px] font-medium tabular-nums text-emerald-700/80 dark:text-emerald-300/80">
                                   <span className="truncate">
-                                    Окно {minutesToHHMM(w.startMin)}–{minutesToHHMM(w.endMin)}
+                                    Окно {minutesToHHMM(w.startMin)}–{formatWindowEndHHMM(w.endMin)}
                                   </span>
                                   <span className="shrink-0 font-semibold">
                                     {formatDuration(w.durationMin)}
@@ -1725,7 +1749,7 @@ export function CalendarView({
                                     type="button"
                                     onClick={() => onRemoveBlock(b.id)}
                                     aria-label="Удалить регулярное занятие"
-                                    className="rounded p-0.5 text-slate-400 opacity-0 transition-opacity hover:text-rose-600 group-hover/ev:opacity-100 dark:hover:text-rose-400"
+                                    className="rounded p-0.5 text-slate-400 opacity-75 transition-opacity hover:text-rose-600 sm:opacity-0 sm:group-hover/ev:opacity-100 dark:hover:text-rose-400"
                                   >
                                     <Trash2 className="h-3 w-3" />
                                   </button>
@@ -1757,7 +1781,7 @@ export function CalendarView({
                                   title="Потяните вниз или вверх, чтобы изменить длительность"
                                   className="absolute right-0 bottom-0 left-0 flex h-2.5 cursor-ns-resize items-center justify-center"
                                 >
-                                  <span className="h-0.5 w-6 rounded-full bg-slate-400/60 opacity-0 transition-opacity group-hover/ev:opacity-100" />
+                                  <span className="h-0.5 w-6 rounded-full bg-slate-400/60 opacity-70 transition-opacity sm:opacity-0 sm:group-hover/ev:opacity-100" />
                                 </div>
                               </div>
                             );
@@ -1854,7 +1878,7 @@ export function CalendarView({
                                       onRemoveLesson(l.id);
                                     }}
                                     aria-label="Удалить урок"
-                                    className="rounded p-0.5 text-slate-400 opacity-0 transition-opacity hover:text-rose-600 group-hover/ev:opacity-100 dark:hover:text-rose-400"
+                                    className="rounded p-0.5 text-slate-400 opacity-75 transition-opacity hover:text-rose-600 sm:opacity-0 sm:group-hover/ev:opacity-100 dark:hover:text-rose-400"
                                   >
                                     <Trash2 className="h-3 w-3" />
                                   </button>
@@ -1882,7 +1906,7 @@ export function CalendarView({
                                   title="Потяните вниз или вверх, чтобы изменить длительность"
                                   className="absolute right-0 bottom-0 left-0 flex h-2.5 cursor-ns-resize items-center justify-center"
                                 >
-                                  <span className="h-0.5 w-6 rounded-full bg-slate-400/70 opacity-0 transition-opacity group-hover/ev:opacity-100" />
+                                  <span className="h-0.5 w-6 rounded-full bg-slate-400/70 opacity-70 transition-opacity sm:opacity-0 sm:group-hover/ev:opacity-100" />
                                 </div>
                               </div>
                             );
