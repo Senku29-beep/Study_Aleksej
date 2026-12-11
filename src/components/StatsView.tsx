@@ -110,11 +110,11 @@ export function StatsView({ lessons, profile }: StatsViewProps) {
 
       {/* Weekly Chart + Week-over-Week */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Активность за последние 7 дней
           </h3>
-          <div className="mt-5 flex h-44 items-end gap-3">
+          <div className="mt-5 flex h-44 items-end gap-2 sm:gap-3">
             {weekBars.map((w) => {
               const heightPct = w.count > 0 ? Math.max(10, Math.round((w.count / maxWeekBar) * 100)) : 4;
               return (
@@ -147,7 +147,7 @@ export function StatsView({ lessons, profile }: StatsViewProps) {
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Динамика недели
           </h3>
@@ -195,7 +195,7 @@ export function StatsView({ lessons, profile }: StatsViewProps) {
 
       {/* Subject Breakdown Table */}
       <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+        <div className="border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Прогресс по предметам
           </h3>
@@ -209,37 +209,37 @@ export function StatsView({ lessons, profile }: StatsViewProps) {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="px-5 py-3">Предмет</th>
-                  <th className="px-4 py-3 text-right">Всего</th>
-                  <th className="px-4 py-3 text-right">Готово</th>
-                  <th className="px-4 py-3 text-right">Время</th>
-                  <th className="px-5 py-3">Выполнение</th>
+                  <th className="px-3.5 py-3 sm:px-5">Предмет</th>
+                  <th className="px-2.5 py-3 text-right sm:px-4">Всего</th>
+                  <th className="px-2.5 py-3 text-right sm:px-4">Готово</th>
+                  <th className="px-2.5 py-3 text-right sm:px-4">Время</th>
+                  <th className="px-3.5 py-3 sm:px-5">Выполнение</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {subjectRows.map((r) => (
                   <tr key={r.s.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                    <td className="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">
+                    <td className="px-3.5 py-3 font-medium text-slate-900 sm:px-5 dark:text-slate-100">
                       <span className="inline-flex items-center gap-2">
                         <span
-                          className="h-2 w-2 rounded-full"
+                          className="h-2 w-2 shrink-0 rounded-full"
                           style={{ backgroundColor: r.s.color }}
                         />
                         {r.s.label}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                    <td className="px-2.5 py-3 text-right font-mono tabular-nums text-slate-600 sm:px-4 dark:text-slate-300">
                       {r.total}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    <td className="px-2.5 py-3 text-right font-mono font-semibold tabular-nums text-emerald-600 sm:px-4 dark:text-emerald-400">
                       {r.done}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                    <td className="px-2.5 py-3 text-right font-mono tabular-nums text-slate-600 sm:px-4 dark:text-slate-300">
                       {r.minutes}м
                     </td>
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-3">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <td className="px-3.5 py-3 sm:px-5">
+                      <div className="flex items-center gap-2 sm:gap-3">
+                        <div className="h-1.5 min-w-[48px] flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                           <div
                             className="h-full rounded-full"
                             style={{ width: `${r.pct}%`, backgroundColor: r.s.color }}
@@ -260,7 +260,7 @@ export function StatsView({ lessons, profile }: StatsViewProps) {
 
       {/* Time Distribution + Priorities + Focus by Subject */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Распределение времени по предметам
           </h3>
@@ -291,7 +291,7 @@ export function StatsView({ lessons, profile }: StatsViewProps) {
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
             Приоритеты задач
           </h3>
