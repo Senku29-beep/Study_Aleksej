@@ -18,6 +18,7 @@ interface SettingsModalProps {
   isSyncing: boolean;
   sheetsSyncError?: string | null;
   isDriveSyncing: boolean;
+  driveSyncError?: string | null;
   driveNeedsAuth: boolean;
   driveUserEmail: string | null;
   winterMode: boolean;
@@ -48,6 +49,7 @@ export function SettingsModal({
   isSyncing,
   sheetsSyncError,
   isDriveSyncing,
+  driveSyncError,
   driveNeedsAuth,
   driveUserEmail,
   winterMode,
@@ -415,8 +417,14 @@ export function SettingsModal({
 
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               Папки с доступом «Все, у кого есть ссылка» синхронизируются автоматически без входа в Google.
-              Добавлять новые ссылки можно в разделе «Материалы и шпаргалки → Google Диск».
+              Добавлять новые ссылки можно в разделе «Материалы и шпаргалки → Google Диск» (для GitHub Pages используйте Apps Script в той же панели).
             </p>
+
+            {driveSyncError && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                {driveSyncError}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               <button
