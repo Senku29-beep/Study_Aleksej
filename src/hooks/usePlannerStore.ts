@@ -14,7 +14,6 @@ import type {
   ExamAttempt,
   ExamsData,
   ExamSubjectKey,
-  FlashcardItem,
   FocusState,
   Lesson,
   MaterialFolder,
@@ -29,6 +28,7 @@ import type {
 import {
   DriveAuthExpiredError,
   DrivePublicProxyUnavailableError,
+  ensureConfiguredDriveRoots,
   extractDriveFolderId,
   getBundledDriveSnapshotResult,
   getDriveAccessToken,
@@ -41,13 +41,16 @@ import {
 } from '../utils/googleDrive';
 import {
   addDays,
+  fetchGoogleSheetsCsv,
   formatDate,
   generateId,
+  mapSheetExams,
   mapSheetRows,
   normalizeGoogleSheetsCsvUrl,
   parseCSV,
   playSound,
   todayISO,
+  type MappedSheetExam,
 } from '../utils/helpers';
 import {
   computeFreeWindowsForDay,
@@ -86,6 +89,7 @@ function normalizeLesson(raw: Partial<Lesson>): Lesson {
     createdAt: raw.createdAt || Date.now(),
     isDemo: raw.isDemo,
     source: raw.source,
+    sheetStatus: raw.sheetStatus,
     reviewInterval: raw.reviewInterval,
   };
 }
@@ -218,12 +222,14 @@ function loadInitialMaterials(): MaterialItem[] {
     const list = Array.isArray(parsed)
       ? parsed.filter((m) => Boolean(sanitizeSubject(m?.subject)))
       : [];
-    if (!list.some((m) => m.source === 'gdrive' || m.id.startsWith('gdrive_mat_'))) {
-      const profile = loadInitialProfile();
-      const sources = profile.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
-      if (sources.length > 0) {
-        const snap = getBundledDriveSnapshotResult(sources);
-        return [...snap.materials, ...list];
+    const profile = loadInitialProfile();
+    const sources = profile.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
+    if (sources.length > 0) {
+      const snap = getBundledDriveSnapshotResult(sources);
+      const existingIds = new Set(list.map((m) => m.id));
+      const missingSnapMaterials = snap.materials.filter((m) => !existingIds.has(m.id));
+      if (missingSnapMaterials.length > 0) {
+        return [...missingSnapMaterials, ...list];
       }
     }
     return list;
@@ -239,139 +245,16 @@ function loadInitialMaterialFolders(): MaterialFolder[] {
     const list = Array.isArray(parsed)
       ? parsed.map((f) => ({ ...f, subject: sanitizeSubject(f.subject) }))
       : [];
-    if (!list.some((f) => f.source === 'gdrive' || f.id.startsWith('gdrive_fld_'))) {
-      const profile = loadInitialProfile();
-      const sources = profile.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
-      if (sources.length > 0) {
-        const snap = getBundledDriveSnapshotResult(sources);
-        return [...snap.folders, ...list];
-      }
+    const profile = loadInitialProfile();
+    const sources = profile.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
+    if (sources.length > 0) {
+      const snap = getBundledDriveSnapshotResult(sources);
+      const existingIds = new Set(list.map((f) => f.id));
+      const missingSnapFolders = snap.folders.filter((f) => !existingIds.has(f.id));
+      const combined = [...missingSnapFolders, ...list];
+      return ensureConfiguredDriveRoots(combined, sources);
     }
     return list;
-  } catch {
-    return [];
-  }
-}
-
-const DEFAULT_FLASHCARD_WRONG_OPTIONS: Record<string, string[]> = {
-  fc_init_1: [
-    'звОнит, договОр, квАртал',
-    'звонИт, дОговор, квартАл',
-    'звОнит, дОговор, квАртал',
-  ],
-  fc_init_2: [
-    'бАловать, сливОвый, тортЫ',
-    'баловАть, сливОвый, тОрты',
-    'бАловать, слИвовый, тортЫ',
-  ],
-  fc_init_3: [
-    'F = B · I · l · cos(α)',
-    'F = q · v · B · sin(α)',
-    'F = B · I / (l · sin(α))',
-  ],
-  fc_init_4: [
-    'p · V = (m · M) · R · T',
-    'p / V = ν · R · T',
-    'p · V = ν · R / T',
-  ],
-  fc_init_5: [
-    'cos(2α) = cos²α + sin²α = 2cos²α + 1',
-    'cos(2α) = 2sinα · cosα',
-    'cos(2α) = sin²α − cos²α = 1 − 2cos²α',
-  ],
-  fc_init_6: ['2ⁿ⁻¹ строк', '2 · n строк', 'n² строк'],
-};
-
-function loadInitialFlashcards(): FlashcardItem[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.FLASHCARDS);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter((c: FlashcardItem) => Boolean(sanitizeSubject(c?.subject)))
-        .map((c: FlashcardItem) => {
-          if ((!c.wrongOptions || !c.wrongOptions.length) && DEFAULT_FLASHCARD_WRONG_OPTIONS[c.id]) {
-            return { ...c, wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS[c.id] };
-          }
-          return c;
-        });
-    }
-    const t = todayISO();
-    return [
-      {
-        id: 'fc_init_1',
-        subject: 'russian',
-        kind: 'word',
-        front: 'Ударение: звонит, договор, квартал',
-        back: 'звонИт, договОр, квартАл',
-        wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS.fc_init_1,
-        nextReviewDate: t,
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now(),
-      },
-      {
-        id: 'fc_init_2',
-        subject: 'russian',
-        kind: 'word',
-        front: 'Ударение: баловать, сливовый, торты',
-        back: 'баловАть, слИвовый, тОрты',
-        wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS.fc_init_2,
-        nextReviewDate: t,
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now() + 1,
-      },
-      {
-        id: 'fc_init_3',
-        subject: 'physics',
-        kind: 'formula',
-        front: 'Сила Ампера (магнитное поле)',
-        back: 'F = B · I · l · sin(α)',
-        wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS.fc_init_3,
-        nextReviewDate: t,
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now() + 2,
-      },
-      {
-        id: 'fc_init_4',
-        subject: 'physics',
-        kind: 'formula',
-        front: 'Уравнение Менделеева — Клапейрона',
-        back: 'p · V = ν · R · T = (m / M) · R · T',
-        wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS.fc_init_4,
-        nextReviewDate: t,
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now() + 3,
-      },
-      {
-        id: 'fc_init_5',
-        subject: 'math',
-        kind: 'formula',
-        front: 'Формула косинуса двойного угла',
-        back: 'cos(2α) = cos²α − sin²α = 2cos²α − 1 = 1 − 2sin²α',
-        wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS.fc_init_5,
-        nextReviewDate: t,
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now() + 4,
-      },
-      {
-        id: 'fc_init_6',
-        subject: 'informatics',
-        kind: 'rule',
-        front: 'Количество строк таблицы истинности для n переменных',
-        back: '2ⁿ строк',
-        wrongOptions: DEFAULT_FLASHCARD_WRONG_OPTIONS.fc_init_6,
-        nextReviewDate: t,
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now() + 5,
-      },
-    ];
   } catch {
     return [];
   }
@@ -502,7 +385,6 @@ export function usePlannerStore() {
   const [mistakes, setMistakes] = useState<MistakeItem[]>(loadInitialMistakes);
   const [materials, setMaterials] = useState<MaterialItem[]>(loadInitialMaterials);
   const [materialFolders, setMaterialFolders] = useState<MaterialFolder[]>(loadInitialMaterialFolders);
-  const [flashcards, setFlashcards] = useState<FlashcardItem[]>(loadInitialFlashcards);
   const [universities, setUniversities] = useState<UniversityTarget[]>(loadInitialUniversities);
   const [scheduleBlocks, setScheduleBlocks] = useState<WeeklyBlock[]>(loadInitialSchedule);
   const [codifierTopics, setCodifierTopics] = useState<CodifierTopic[]>(loadInitialCodifier);
@@ -517,12 +399,16 @@ export function usePlannerStore() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confettiKey, setConfettiKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
   const [driveNeedsAuth, setDriveNeedsAuth] = useState(true);
   const [driveUserEmail, setDriveUserEmail] = useState<string | null>(null);
 
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const isSyncingRef = useRef(false);
 
   useEffect(() => {
     const unsub = initDriveAuth(
@@ -603,15 +489,6 @@ export function usePlannerStore() {
       console.error(e);
     }
   }, [materialFolders]);
-
-  // Persist flashcards
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.FLASHCARDS, JSON.stringify(flashcards));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [flashcards]);
 
   // Persist universities
   useEffect(() => {
@@ -1005,6 +882,7 @@ export function usePlannerStore() {
     },
     [showToast]
   );
+
   const postponeAllOverdue = useCallback(() => {
     const t = todayISO();
     let count = 0;
@@ -1118,80 +996,166 @@ export function usePlannerStore() {
     [showToast]
   );
 
-  // Google Sheets CSV sync (adds, updates, and removes sheet-* lessons)
+  const importExamsMerge = useCallback(
+    (incoming: MappedSheetExam[]) => {
+      if (!incoming.length) return 0;
+      let added = 0;
+      setExams((prev) => {
+        const next: ExamsData = { ...prev };
+        for (const item of incoming) {
+          const cur = next[item.subject] || { attempts: [], goal: null };
+          const dup = cur.attempts.some(
+            (a) =>
+              a.date === item.attempt.date &&
+              a.secondary === item.attempt.secondary &&
+              a.note.toLowerCase() === item.attempt.note.toLowerCase()
+          );
+          if (!dup) {
+            added++;
+            next[item.subject] = {
+              ...cur,
+              attempts: [...cur.attempts, item.attempt],
+            };
+          }
+        }
+        return next;
+      });
+      if (added > 0) {
+        showToast(`Импортировано пробников: ${added}`, { type: 'success' });
+      }
+      return added;
+    },
+    [showToast]
+  );
+
+  // Google Sheets CSV sync (syncs both lessons and mock exams cleanly on desktop & mobile)
   const syncSheets = useCallback(
-    async (silent = false, urlOverride?: string) => {
+    async (silent = false, urlOverride?: string, examsUrlOverride?: string) => {
+      if (isSyncingRef.current) return;
+      const curProfile = profileRef.current;
       const rawUrl =
         urlOverride !== undefined
           ? urlOverride
-          : profile.sheetsCsvUrl !== undefined
-            ? profile.sheetsCsvUrl
+          : curProfile.sheetsCsvUrl !== undefined
+            ? curProfile.sheetsCsvUrl
             : DEFAULT_SHEETS_CSV_URL;
+      const rawExamsUrl =
+        examsUrlOverride !== undefined
+          ? examsUrlOverride
+          : curProfile.sheetsExamsCsvUrl || '';
+
       const url = normalizeGoogleSheetsCsvUrl(rawUrl);
-      if (!url) {
+      const examsUrl = normalizeGoogleSheetsCsvUrl(rawExamsUrl);
+
+      if (!url && !examsUrl) {
         if (!silent) showToast('Укажите ссылку на Google Таблицу в настройках', { type: 'warning' });
         return;
       }
+
+      isSyncingRef.current = true;
       setIsSyncing(true);
       try {
-        const separator = url.includes('?') ? '&' : '?';
-        let text = '';
-        try {
-          const res = await fetch(`${url}${separator}t=${Date.now()}`, { cache: 'no-store' });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          text = await res.text();
-        } catch (directErr) {
-          // Fallback through server proxy when browser/iframe CORS blocks Google redirect
-          const proxyRes = await fetch('/api/sheets-csv', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url }),
-          });
-          if (!proxyRes.ok) {
-            throw directErr instanceof Error ? directErr : new Error(`HTTP ${proxyRes.status}`);
+        let sheetLessons: Lesson[] = [];
+        let sheetExams: MappedSheetExam[] = [];
+
+        if (url) {
+          const text = await fetchGoogleSheetsCsv(url);
+          const parsedRows = parseCSV(text);
+          sheetLessons = mapSheetRows(parsedRows);
+          sheetExams = mapSheetExams(parsedRows);
+        }
+
+        if (examsUrl && examsUrl !== url) {
+          const examText = await fetchGoogleSheetsCsv(examsUrl);
+          const extraExams = mapSheetExams(parseCSV(examText), { allowUntypedExamSheet: true });
+          const seenEx = new Set(sheetExams.map((e) => e.attempt.id));
+          for (const ex of extraExams) {
+            if (!seenEx.has(ex.attempt.id)) {
+              seenEx.add(ex.attempt.id);
+              sheetExams.push(ex);
+            }
           }
-          text = await proxyRes.text();
         }
-        if (text.trim().startsWith('<')) {
-          throw new Error('Получен HTML вместо CSV. Проверьте публикацию или доступ к таблице.');
-        }
-        const sheetLessons = mapSheetRows(parseCSV(text));
-        setLessons((prev) => {
-          const locals = prev.filter((l) => !l.id.startsWith('sheet-'));
-          const prevSheetMap = new Map(
-            prev.filter((l) => l.id.startsWith('sheet-')).map((l) => [l.id, l])
-          );
-          const mergedSheets = sheetLessons.map((sl) => {
-            const old = prevSheetMap.get(sl.id);
-            if (!old) return sl;
-            const mergedSubtasks = sl.subtasks.map((st) => {
-              const prevSt = old.subtasks.find((os) => os.text === st.text);
-              return prevSt ? { ...st, done: prevSt.done } : st;
+
+        if (url) {
+          setLessons((prev) => {
+            const locals = prev.filter((l) => !l.id.startsWith('sheet-'));
+            const prevSheetMap = new Map(
+              prev.filter((l) => l.id.startsWith('sheet-')).map((l) => [l.id, l])
+            );
+            const mergedSheets = sheetLessons.map((sl) => {
+              const old = prevSheetMap.get(sl.id);
+              if (!old) return sl;
+              const mergedSubtasks = sl.subtasks.map((st) => {
+                const prevSt = old.subtasks.find((os) => os.text === st.text);
+                return prevSt ? { ...st, done: prevSt.done } : st;
+              });
+
+              let resolvedStatus = sl.status;
+              if (old.sheetStatus !== undefined) {
+                resolvedStatus = sl.status !== old.sheetStatus ? sl.status : old.status;
+              } else {
+                resolvedStatus = sl.status === 'done' ? 'done' : old.status;
+              }
+
+              return {
+                ...sl,
+                subtasks: mergedSubtasks,
+                sheetStatus: sl.status,
+                status: resolvedStatus,
+                completedAt:
+                  resolvedStatus === 'done'
+                    ? old.completedAt || sl.completedAt || new Date().toISOString()
+                    : undefined,
+              };
             });
-            return {
-              ...sl,
-              subtasks: mergedSubtasks,
-              status: old.status === 'done' && sl.status !== 'done' ? ('done' as const) : sl.status,
-              completedAt:
-                old.status === 'done' && sl.status !== 'done' ? old.completedAt : sl.completedAt,
-            };
+            return [...locals, ...mergedSheets];
           });
-          return [...locals, ...mergedSheets];
+        }
+
+        setExams((prev) => {
+          const next: ExamsData = {};
+          const subjectKeys: ExamSubjectKey[] = ['russian', 'math', 'physics', 'informatics'];
+          for (const key of subjectKeys) {
+            const curState = prev[key] || { attempts: [], goal: null };
+            const localAttempts = curState.attempts.filter(
+              (a) => a.source !== 'sheet' && !a.id.startsWith('sheet-ex-')
+            );
+            const incomingForSubj = sheetExams
+              .filter((item) => item.subject === key)
+              .map((item) => item.attempt);
+            if (localAttempts.length > 0 || incomingForSubj.length > 0 || curState.goal !== null) {
+              next[key] = {
+                goal: curState.goal ?? null,
+                attempts: [...localAttempts, ...incomingForSubj],
+              };
+            }
+          }
+          return next;
         });
+
+        setSheetsSyncError(null);
         setProfile((prev) => ({ ...prev, sheetsLastSyncAt: Date.now() }));
-        if (!silent) showToast(`Синхронизировано из таблицы: ${sheetLessons.length}`, { type: 'success' });
+        if (!silent) {
+          const examMsg = sheetExams.length ? ` · пробников: ${sheetExams.length}` : '';
+          showToast(`Синхронизировано уроков: ${sheetLessons.length}${examMsg}`, { type: 'success' });
+        }
       } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Не удалось загрузить таблицу (проверьте «Доступ по ссылке» или CSV)';
+        setSheetsSyncError(msg);
         if (!silent) {
           console.error(err);
-          showToast('Не удалось загрузить таблицу (проверьте «Доступ по ссылке» или CSV)', {
-            type: 'error',
-          });
+          showToast(msg, { type: 'error' });
         }
       } finally {
+        isSyncingRef.current = false;
         setIsSyncing(false);
       }
     },
-    [profile.sheetsCsvUrl, showToast]
+    [showToast]
   );
 
   // Google Drive folders & materials sync (link-only by default, with optional Apps Script / OAuth)
@@ -1202,7 +1166,8 @@ export function usePlannerStore() {
       accessTokenOverride?: string,
       scriptUrlOverride?: string
     ): Promise<boolean> => {
-      const sources = sourcesOverride ?? profile.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
+      const curProfile = profileRef.current;
+      const sources = sourcesOverride ?? curProfile.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
       if (!sources.length) {
         setMaterialFolders((prev) =>
           prev.filter((f) => f.source !== 'gdrive' && !f.id.startsWith('gdrive_fld_'))
@@ -1215,7 +1180,7 @@ export function usePlannerStore() {
       }
 
       const scriptUrl = (
-        scriptUrlOverride !== undefined ? scriptUrlOverride : profile.driveAppsScriptUrl || ''
+        scriptUrlOverride !== undefined ? scriptUrlOverride : curProfile.driveAppsScriptUrl || ''
       ).trim();
 
       setIsDriveSyncing(true);
@@ -1243,24 +1208,16 @@ export function usePlannerStore() {
                 if (token) {
                   result = await syncGoogleDriveSources(sources, token);
                 } else {
-                  const snap = getBundledDriveSnapshotResult(sources);
-                  if (snap.folders.length > 0) {
-                    result = snap;
-                    if (!silent) {
+                  result = getBundledDriveSnapshotResult(sources);
+                  if (!silent) {
+                    if (result.materials.length > 0) {
                       showToast(
-                        `Загружены сохранённые папки по ссылкам (${snap.folders.length} пап., ${snap.materials.length} файл.)`,
+                        `Показаны папки по ссылкам (${result.folders.length} пап., ${result.materials.length} файл.)`,
                         { type: 'info' }
                       );
+                    } else if (scriptFallbackNote) {
+                      showToast(scriptFallbackNote, { type: 'warning' });
                     }
-                  } else {
-                    if (!silent) {
-                      showToast(
-                        scriptFallbackNote ||
-                          'На статическом сайте новую закрытую ссылку нужно открыть через вход или Apps Script',
-                        { type: 'warning' }
-                      );
-                    }
-                    return false;
                   }
                 }
               } else {
@@ -1270,18 +1227,44 @@ export function usePlannerStore() {
           }
         }
 
+        // Preserve bundled snapshot items for default folders if remote crawl returned errors or empty
+        const snap = getBundledDriveSnapshotResult(sources);
+        const mergedFolders = ensureConfiguredDriveRoots(
+          [...result.folders],
+          sources,
+          result.resolvedLabels
+        );
+        const folderIdSet = new Set(mergedFolders.map((f) => f.id));
+        snap.folders.forEach((sf) => {
+          if (!folderIdSet.has(sf.id)) {
+            folderIdSet.add(sf.id);
+            mergedFolders.push(sf);
+          }
+        });
+
+        const mergedMaterials = [...result.materials];
+        const matIdSet = new Set(mergedMaterials.map((m) => m.id));
+        if (result.errors.length > 0 || mergedMaterials.length === 0) {
+          snap.materials.forEach((sm) => {
+            if (!matIdSet.has(sm.id)) {
+              matIdSet.add(sm.id);
+              mergedMaterials.push(sm);
+            }
+          });
+        }
+
         setMaterialFolders((prev) => {
           const locals = prev.filter(
             (f) => f.source !== 'gdrive' && !f.id.startsWith('gdrive_fld_')
           );
-          return [...result.folders, ...locals];
+          return [...mergedFolders, ...locals];
         });
 
         setMaterials((prev) => {
           const locals = prev.filter(
             (m) => m.source !== 'gdrive' && !m.id.startsWith('gdrive_mat_')
           );
-          return [...result.materials, ...locals];
+          return [...mergedMaterials, ...locals];
         });
 
         setProfile((prev) => {
@@ -1297,16 +1280,19 @@ export function usePlannerStore() {
         });
 
         if (!silent) {
-          if (result.errors.length > 0 && result.folders.length === 0) {
-            showToast(`Не удалось прочитать папки: ${result.errors[0]}`, { type: 'error' });
+          if (result.errors.length > 0 && mergedMaterials.length === 0) {
+            showToast(
+              `Папки добавлены. Для чтения файлов откройте доступ к папке или подключите Apps Script.`,
+              { type: 'warning' }
+            );
           } else if (result.errors.length > 0) {
             showToast(
-              `Синхронизировано: ${result.folders.length} пап., ${result.materials.length} файл. (ошибок: ${result.errors.length})`,
+              `Синхронизировано: ${mergedFolders.length} пап., ${mergedMaterials.length} файл. (ошибок: ${result.errors.length})`,
               { type: 'warning' }
             );
           } else {
             showToast(
-              `Google Диск синхронизирован: ${result.folders.length} пап., ${result.materials.length} файл.`,
+              `Google Диск синхронизирован: ${mergedFolders.length} пап., ${mergedMaterials.length} файл.`,
               { type: 'success' }
             );
           }
@@ -1314,6 +1300,15 @@ export function usePlannerStore() {
         return true;
       } catch (err) {
         console.error(err);
+        // Ensure configured folders are still visible even on failure
+        setMaterialFolders((prev) => {
+          const snap = getBundledDriveSnapshotResult(sources);
+          const locals = prev.filter(
+            (f) => f.source !== 'gdrive' && !f.id.startsWith('gdrive_fld_')
+          );
+          return [...ensureConfiguredDriveRoots([...snap.folders], sources), ...locals];
+        });
+
         if (err instanceof DriveAuthExpiredError) {
           setDriveNeedsAuth(true);
           if (!silent) {
@@ -1328,7 +1323,7 @@ export function usePlannerStore() {
         setIsDriveSyncing(false);
       }
     },
-    [profile.driveAppsScriptUrl, profile.driveFolders, showToast]
+    [showToast]
   );
 
   const saveDriveAppsScriptUrl = useCallback(
@@ -1399,6 +1394,7 @@ export function usePlannerStore() {
         { id: generateId('drv'), url: url.trim(), subject },
       ];
       setProfile((prev) => ({ ...prev, driveFolders: next }));
+      setMaterialFolders((prev) => ensureConfiguredDriveRoots([...prev], next));
       const scriptUrl = (profile.driveAppsScriptUrl || '').trim();
       const token = scriptUrl ? undefined : await getDriveAccessToken();
       await syncDriveFolders(false, next, token || undefined, scriptUrl || undefined);
@@ -1421,12 +1417,35 @@ export function usePlannerStore() {
 
   const updateDriveFolderSource = useCallback(
     (id: string, patch: Partial<DriveFolderSource>) => {
-      setProfile((prev) => ({
-        ...prev,
-        driveFolders: (prev.driveFolders ?? DEFAULT_DRIVE_FOLDERS).map((f) =>
-          f.id === id ? { ...f, ...patch } : f
-        ),
-      }));
+      let targetUrl = '';
+      setProfile((prev) => {
+        const list = prev.driveFolders ?? DEFAULT_DRIVE_FOLDERS;
+        return {
+          ...prev,
+          driveFolders: list.map((f) => {
+            if (f.id !== id) return f;
+            targetUrl = f.url;
+            return { ...f, ...patch };
+          }),
+        };
+      });
+      if (targetUrl) {
+        const driveId = extractDriveFolderId(targetUrl);
+        if (driveId) {
+          const localId = `gdrive_fld_${driveId}`;
+          setMaterialFolders((prev) =>
+            prev.map((mf) =>
+              mf.id === localId || mf.driveId === driveId
+                ? {
+                    ...mf,
+                    subject: patch.subject !== undefined ? patch.subject : mf.subject,
+                    name: patch.label?.trim() || mf.name,
+                  }
+                : mf
+            )
+          );
+        }
+      }
     },
     []
   );
@@ -1632,71 +1651,6 @@ export function usePlannerStore() {
     [showToast]
   );
 
-  // Flashcards (formulas & vocabulary)
-  const addFlashcard = useCallback(
-    (data: Omit<FlashcardItem, 'id' | 'nextReviewDate' | 'intervalDays' | 'reviewsCount' | 'createdAt'>) => {
-      const card: FlashcardItem = {
-        ...data,
-        id: generateId('fc'),
-        nextReviewDate: todayISO(),
-        intervalDays: 0,
-        reviewsCount: 0,
-        createdAt: Date.now(),
-      };
-      setFlashcards((prev) => [card, ...prev]);
-      showToast('Карточка добавлена', { type: 'success' });
-    },
-    [showToast]
-  );
-
-  const updateFlashcard = useCallback(
-    (id: string, patch: Partial<FlashcardItem>) => {
-      setFlashcards((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-      showToast('Карточка обновлена', { type: 'success' });
-    },
-    [showToast]
-  );
-
-  const rateFlashcard = useCallback(
-    (id: string, rating: 'again' | 'hard' | 'easy') => {
-      setFlashcards((prev) =>
-        prev.map((c) => {
-          if (c.id !== id) return c;
-          const nextDays =
-            rating === 'again'
-              ? 0
-              : rating === 'hard'
-                ? 1
-                : c.intervalDays <= 1
-                  ? 4
-                  : Math.min(30, c.intervalDays * 2);
-          return {
-            ...c,
-            intervalDays: nextDays,
-            reviewsCount: c.reviewsCount + 1,
-            nextReviewDate: addDays(todayISO(), nextDays),
-          };
-        })
-      );
-      if (rating === 'easy') playSound('success', soundRef.current);
-    },
-    []
-  );
-
-  const removeFlashcard = useCallback(
-    (id: string) => {
-      setFlashcards((prev) => {
-        const backup = prev;
-        showToast('Карточка удалена', {
-          type: 'info',
-          onUndo: () => setFlashcards(backup),
-        });
-        return prev.filter((c) => c.id !== id);
-      });
-    },
-    [showToast]
-  );
-
   // Universities calculator operations
   const addUniversity = useCallback(
     (data: Omit<UniversityTarget, 'id' | 'createdAt'>) => {
@@ -1820,23 +1774,35 @@ export function usePlannerStore() {
     }
   }, [syncSheets, profile.sheetsAutoSync]);
 
-  // Auto-sync when returning to tab or every 2 minutes
+  // Auto-sync when returning to tab / mobile bfcache / reconnect or every 2 minutes
   useEffect(() => {
     if (profile.sheetsAutoSync === false) return;
-    const maybeSync = () => {
+    const maybeSync = (force = false) => {
       const now = Date.now();
-      if (now - lastAutoSyncRef.current < 25000) return;
+      if (!force && now - lastAutoSyncRef.current < 15000) return;
       lastAutoSyncRef.current = now;
       void syncSheets(true);
     };
     const onVis = () => {
       if (document.visibilityState === 'visible') maybeSync();
     };
-    window.addEventListener('focus', maybeSync);
+    const onPageShow = () => maybeSync();
+    const onOnline = () => maybeSync(true);
+    const onFocus = () => maybeSync();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.PROFILE) maybeSync(true);
+    };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('storage', onStorage);
     document.addEventListener('visibilitychange', onVis);
-    const interval = window.setInterval(maybeSync, 120000);
+    const interval = window.setInterval(() => maybeSync(), 120000);
     return () => {
-      window.removeEventListener('focus', maybeSync);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', onVis);
       window.clearInterval(interval);
     };
@@ -1871,10 +1837,14 @@ export function usePlannerStore() {
       if (document.visibilityState === 'visible') maybeDriveSync();
     };
     window.addEventListener('focus', maybeDriveSync);
+    window.addEventListener('pageshow', maybeDriveSync);
+    window.addEventListener('online', maybeDriveSync);
     document.addEventListener('visibilitychange', onVis);
     const interval = window.setInterval(maybeDriveSync, 120000);
     return () => {
       window.removeEventListener('focus', maybeDriveSync);
+      window.removeEventListener('pageshow', maybeDriveSync);
+      window.removeEventListener('online', maybeDriveSync);
       document.removeEventListener('visibilitychange', onVis);
       window.clearInterval(interval);
     };
@@ -1887,7 +1857,6 @@ export function usePlannerStore() {
     mistakes,
     materials,
     materialFolders,
-    flashcards,
     universities,
     scheduleBlocks,
     codifierTopics,
@@ -1898,6 +1867,7 @@ export function usePlannerStore() {
     toasts,
     confettiKey,
     isSyncing,
+    sheetsSyncError,
     isDriveSyncing,
     driveNeedsAuth,
     driveUserEmail,
@@ -1929,6 +1899,7 @@ export function usePlannerStore() {
     deleteAllLessons,
     clearDemo,
     importLessonsMerge,
+    importExamsMerge,
     syncSheets,
     syncDriveFolders,
     saveDriveAppsScriptUrl,
@@ -1953,10 +1924,6 @@ export function usePlannerStore() {
     addMaterialFolder,
     renameMaterialFolder,
     removeMaterialFolder,
-    addFlashcard,
-    updateFlashcard,
-    rateFlashcard,
-    removeFlashcard,
     addUniversity,
     updateUniversity,
     removeUniversity,
