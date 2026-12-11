@@ -35,40 +35,142 @@ export function weekdayIndexFromISO(iso: string): number {
   return (d.getDay() + 6) % 7;
 }
 
+export function isoDaysDiff(fromIso: string, toIso: string): number {
+  const [y1, m1, d1] = fromIso.split('-').map(Number);
+  const [y2, m2, d2] = toIso.split('-').map(Number);
+  if (!y1 || !m1 || !d1 || !y2 || !m2 || !d2) return 0;
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+export interface BlockDaySlice {
+  block: WeeklyBlock;
+  startMin: number;
+  endMin: number;
+  isContinuation: boolean;
+  continuesToNextDay: boolean;
+  rawStartMin: number;
+  rawEndMin: number;
+}
+
+export function getBlockSlicesForWeekday(
+  allBlocks: WeeklyBlock[],
+  weekday: number
+): BlockDaySlice[] {
+  const targetWd = ((weekday % 7) + 7) % 7;
+  const prevWd = (targetWd + 6) % 7;
+  const slices: BlockDaySlice[] = [];
+
+  for (const b of allBlocks) {
+    const rawStart = Math.max(SCHEDULE_DAY_START_MIN, timeToMinutes(b.startTime));
+    const parsedEnd = timeToMinutes(b.endTime);
+    const wrapsMidnight = parsedEnd > 0 && parsedEnd < rawStart;
+    const rawEnd =
+      parsedEnd === 0 && rawStart > 0
+        ? SCHEDULE_DAY_END_MIN
+        : wrapsMidnight
+          ? SCHEDULE_DAY_END_MIN + parsedEnd
+          : Math.min(SCHEDULE_DAY_END_MIN, parsedEnd);
+
+    if (b.weekday === targetWd) {
+      const e = Math.min(SCHEDULE_DAY_END_MIN, rawEnd);
+      if (e > rawStart) {
+        slices.push({
+          block: b,
+          startMin: rawStart,
+          endMin: e,
+          isContinuation: false,
+          continuesToNextDay: wrapsMidnight,
+          rawStartMin: rawStart,
+          rawEndMin: rawEnd,
+        });
+      }
+    }
+
+    if (b.weekday === prevWd && wrapsMidnight) {
+      const spillEnd = Math.min(SCHEDULE_DAY_END_MIN, parsedEnd);
+      if (spillEnd > 0) {
+        slices.push({
+          block: b,
+          startMin: 0,
+          endMin: spillEnd,
+          isContinuation: true,
+          continuesToNextDay: false,
+          rawStartMin: rawStart,
+          rawEndMin: rawEnd,
+        });
+      }
+    }
+  }
+
+  return slices;
+}
+
+export interface LessonDaySlice {
+  lesson: Lesson;
+  startMin: number;
+  endMin: number;
+  isContinuation: boolean;
+  continuesToNextDay: boolean;
+  carriedOffsetMin: number;
+  totalDurationMin: number;
+  fullEndTimeLabel: string;
+}
+
+export function getLessonSlicesForDate(
+  allLessons: Lesson[],
+  targetIso: string
+): LessonDaySlice[] {
+  const slices: LessonDaySlice[] = [];
+
+  for (const l of allLessons) {
+    if (!l.date || !l.startTime) continue;
+    const diff = isoDaysDiff(l.date, targetIso);
+    if (diff < 0 || diff > 7) continue;
+
+    const parsedStart = timeToMinutes(l.startTime);
+    if (isNaN(parsedStart) || parsedStart < SCHEDULE_DAY_START_MIN || parsedStart >= SCHEDULE_DAY_END_MIN) {
+      continue;
+    }
+
+    const totalDur = Math.max(15, Number(l.duration) || 40);
+    const absEnd = parsedStart + totalDur;
+    const shiftedStart = parsedStart - diff * SCHEDULE_DAY_END_MIN;
+    const shiftedEnd = absEnd - diff * SCHEDULE_DAY_END_MIN;
+
+    if (shiftedEnd <= 0 || shiftedStart >= SCHEDULE_DAY_END_MIN) continue;
+
+    const sliceStart = Math.max(0, shiftedStart);
+    const sliceEnd = Math.min(SCHEDULE_DAY_END_MIN, shiftedEnd);
+    if (sliceEnd <= sliceStart) continue;
+
+    const endMod = absEnd % SCHEDULE_DAY_END_MIN;
+    const fullEndTimeLabel = absEnd === SCHEDULE_DAY_END_MIN ? '00:00' : minutesToHHMM(endMod);
+
+    slices.push({
+      lesson: l,
+      startMin: sliceStart,
+      endMin: sliceEnd,
+      isContinuation: diff > 0,
+      continuesToNextDay: shiftedEnd > SCHEDULE_DAY_END_MIN,
+      carriedOffsetMin: Math.max(0, diff * SCHEDULE_DAY_END_MIN - parsedStart),
+      totalDurationMin: totalDur,
+      fullEndTimeLabel,
+    });
+  }
+
+  return slices;
+}
+
 export interface FreeWindowInterval {
   startMin: number;
   endMin: number;
   durationMin: number;
 }
 
-/**
- * Computes free intervals for a weekday considering static weekly blocks
- * and optionally already scheduled lessons on a specific date.
- */
-export function computeFreeWindowsForDay(
-  dayBlocks: WeeklyBlock[],
-  dayLessons: Lesson[] = [],
-  minWindowMin = 45
+function buildFreeWindowsFromBusyIntervals(
+  intervals: { s: number; e: number }[],
+  minWindowMin: number
 ): FreeWindowInterval[] {
-  const intervals: { s: number; e: number }[] = [];
-
-  for (const b of dayBlocks) {
-    const rawStart = timeToMinutes(b.startTime);
-    let rawEnd = timeToMinutes(b.endTime);
-    if (rawEnd === 0 && rawStart > 0) rawEnd = SCHEDULE_DAY_END_MIN;
-    const s = Math.max(SCHEDULE_DAY_START_MIN, rawStart);
-    const e = Math.min(SCHEDULE_DAY_END_MIN, rawEnd);
-    if (e > s) intervals.push({ s, e });
-  }
-
-  for (const l of dayLessons) {
-    if (l.status === 'done' || !l.startTime) continue;
-    const s = Math.max(SCHEDULE_DAY_START_MIN, timeToMinutes(l.startTime));
-    const dur = Math.max(20, Number(l.duration) || 40);
-    const e = Math.min(SCHEDULE_DAY_END_MIN, s + dur);
-    if (e > s) intervals.push({ s, e });
-  }
-
   intervals.sort((a, b) => a.s - b.s);
 
   const merged: { s: number; e: number }[] = [];
@@ -97,6 +199,62 @@ export function computeFreeWindowsForDay(
     });
   }
   return windows;
+}
+
+/**
+ * Computes free intervals for a specific ISO date considering both same-day
+ * items and any blocks/lessons carrying over past 00:00 from previous days.
+ */
+export function computeFreeWindowsForDate(
+  targetIso: string,
+  allBlocks: WeeklyBlock[],
+  allLessons: Lesson[] = [],
+  minWindowMin = 45
+): FreeWindowInterval[] {
+  const wd = weekdayIndexFromISO(targetIso);
+  const intervals: { s: number; e: number }[] = [];
+
+  for (const bs of getBlockSlicesForWeekday(allBlocks, wd)) {
+    intervals.push({ s: bs.startMin, e: bs.endMin });
+  }
+
+  for (const ls of getLessonSlicesForDate(allLessons, targetIso)) {
+    if (ls.lesson.status === 'done') continue;
+    intervals.push({ s: ls.startMin, e: ls.endMin });
+  }
+
+  return buildFreeWindowsFromBusyIntervals(intervals, minWindowMin);
+}
+
+/**
+ * Computes free intervals for a weekday considering static weekly blocks
+ * and optionally already scheduled lessons on a specific date.
+ */
+export function computeFreeWindowsForDay(
+  dayBlocks: WeeklyBlock[],
+  dayLessons: Lesson[] = [],
+  minWindowMin = 45
+): FreeWindowInterval[] {
+  const intervals: { s: number; e: number }[] = [];
+
+  for (const b of dayBlocks) {
+    const rawStart = timeToMinutes(b.startTime);
+    let rawEnd = timeToMinutes(b.endTime);
+    if (rawEnd < rawStart) rawEnd = SCHEDULE_DAY_END_MIN;
+    const s = Math.max(SCHEDULE_DAY_START_MIN, rawStart);
+    const e = Math.min(SCHEDULE_DAY_END_MIN, rawEnd);
+    if (e > s) intervals.push({ s, e });
+  }
+
+  for (const l of dayLessons) {
+    if (l.status === 'done' || !l.startTime) continue;
+    const s = Math.max(SCHEDULE_DAY_START_MIN, timeToMinutes(l.startTime));
+    const dur = Math.max(15, Number(l.duration) || 40);
+    const e = Math.min(SCHEDULE_DAY_END_MIN, s + dur);
+    if (e > s) intervals.push({ s, e });
+  }
+
+  return buildFreeWindowsFromBusyIntervals(intervals, minWindowMin);
 }
 
 export interface WeakTaskFocus {
@@ -299,11 +457,14 @@ export function buildSmartWindowPlan(params: {
   const days = Array.from({ length: 7 }, (_, offset) => {
     const iso = addDays(startDateIso, offset);
     const wd = weekdayIndexFromISO(iso);
-    const dayBlocks = blocks.filter((b) => b.weekday === wd);
     const dayLessons = lessons.filter((l) => l.status !== 'done' && l.date === iso);
-    const scheduledMin = dayLessons.reduce((s, l) => s + (Number(l.duration) || 35), 0);
+    const dayLessonSlices = getLessonSlicesForDate(
+      lessons.filter((l) => l.status !== 'done'),
+      iso
+    );
+    const scheduledMin = dayLessonSlices.reduce((s, ls) => s + (ls.endMin - ls.startMin), 0);
     const subjectsOnDay = new Set<SubjectKey>(dayLessons.flatMap((l) => l.subjects));
-    const windows = computeFreeWindowsForDay(dayBlocks, dayLessons, SCHEDULE_MIN_WINDOW).map(
+    const windows = computeFreeWindowsForDate(iso, blocks, lessons, SCHEDULE_MIN_WINDOW).map(
       (w) => ({
         cursorMin: w.startMin,
         endMin: w.endMin,
