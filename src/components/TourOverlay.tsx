@@ -106,7 +106,7 @@ const TOUR_STEPS: TourStep[] = [
     selector: '[data-tour="calendar-board"]',
     title: 'Единый Календарь со школой, окнами и сеткой часов',
     description:
-      'Вся неделя, день и месяц собраны на полной суточной сетке 00:00–23:59. Регулярные занятия (школа, репетиторы) и уроки из плана отображаются в точное время, а свободные окна 08:00–22:30 подсвечиваются прямо на сетке.',
+      'Вся неделя, день и месяц собраны на полной суточной сетке 00:00–00:00 следующего дня. Регулярные занятия (школа, репетиторы) и уроки из плана отображаются в точное время, а все незанятые свободные окна 00:00–00:00 подсвечиваются прямо на сетке.',
     tips: [
       'Кликните или протяните мышкой по часовой сетке, чтобы сразу создать урок на нужное время и длительность.',
       'Потяните за нижний край дела, чтобы изменить его длительность, или перетащите карточку на другой день и час.',
@@ -149,19 +149,6 @@ const TOUR_STEPS: TourStep[] = [
     tips: [
       'Нажмите «Google Диск», чтобы добавить ссылки на новые папки или подключить мгновенное обновление.',
       'Кнопка «Обновить» проверяет новые файлы на Диске вручную, плюс автопроверка срабатывает при входе в раздел.',
-    ],
-  },
-  {
-    id: 'flashcards',
-    stage: 'Календарь и память',
-    tab: 'flashcards',
-    selector: '[data-tour="flashcards-board"]',
-    title: 'Флеш-карточки для заучивания',
-    description:
-      'Удобный тренажёр для ударений (№4), паронимов (№5), физических формул и базовых алгоритмов. Переворачивайте карточку, оценивайте, насколько легко вспомнили ответ, и система покажет сложные карточки чаще.',
-    tips: [
-      'Во вкладке «Тренировка» показываются карточки, которым сегодня подошёл срок повтора.',
-      'Во вкладке «Все карточки» удобно пополнять колоду новыми формулами и исключениями.',
     ],
   },
   {
@@ -316,12 +303,13 @@ export function TourOverlay({
   let placementMode: 'positioned' | 'corner' | 'center' = 'center';
 
   if (targetRect && typeof window !== 'undefined') {
-    const padding = 16;
+    const padding = 12;
     const cardWidth = Math.min(440, window.innerWidth - padding * 2);
-    const estHeight = tocOpen ? 460 : 360;
-    const targetCoversMost = targetRect.height > window.innerHeight * 0.56;
+    const estHeight = tocOpen ? 440 : 340;
+    const isNarrow = window.innerWidth < 640;
+    const targetCoversMost = targetRect.height > window.innerHeight * 0.52;
 
-    if (targetCoversMost) {
+    if (isNarrow || targetCoversMost) {
       placementMode = 'corner';
     } else {
       const belowTop = targetRect.bottom + 14;
@@ -369,11 +357,11 @@ export function TourOverlay({
       {/* Guide Card */}
       <div
         style={placementMode === 'positioned' ? popoverStyle : undefined}
-        className={`z-10 flex max-h-[calc(100vh-2rem)] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${
+        className={`z-10 flex max-h-[calc(100dvh-1.5rem)] w-[440px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${
           placementMode === 'center'
             ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2'
             : placementMode === 'corner'
-              ? 'fixed right-4 bottom-4 sm:right-6 sm:bottom-6'
+              ? 'fixed right-3 bottom-3 left-3 mx-auto sm:right-6 sm:bottom-6 sm:left-auto'
               : 'fixed'
         }`}
       >
