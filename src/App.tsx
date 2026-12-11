@@ -4,7 +4,6 @@ import { CodifierView } from './components/CodifierView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { ExamsView } from './components/ExamsView';
-import { FlashcardsView } from './components/FlashcardsView';
 import { FocusWidget } from './components/FocusWidget';
 import { LessonDetailModal } from './components/LessonDetailModal';
 import { LessonFormModal } from './components/LessonFormModal';
@@ -22,7 +21,7 @@ import { WinterOverlay } from './components/WinterOverlay';
 import { DEFAULT_DRIVE_FOLDERS } from './constants/planner';
 import { usePlannerStore } from './hooks/usePlannerStore';
 import type { Lesson, NavTab, SubjectKey } from './types/planner';
-import { exportFullPlannerToExcel, importLessonsFromExcel } from './utils/excel';
+import { exportFullPlannerToExcel, importPlannerDataFromExcel } from './utils/excel';
 import { todayISO } from './utils/helpers';
 import { buildSmartWindowPlan } from './utils/smartSchedule';
 
@@ -55,9 +54,6 @@ export default function App() {
   const today = todayISO();
   const dueReviewCount = store.mistakes.filter(
     (m) => !m.mastered && m.nextReviewDate <= today
-  ).length;
-  const dueFlashcardsCount = store.flashcards.filter(
-    (c) => c.nextReviewDate <= today
   ).length;
 
   // Global shortcuts (Cmd/Ctrl+K, N, Escape)
@@ -137,14 +133,13 @@ export default function App() {
         exams: store.exams,
         codifierTopics: store.codifierTopics,
         mistakes: store.mistakes,
-        flashcards: store.flashcards,
         materials: store.materials,
         materialFolders: store.materialFolders,
         scheduleBlocks: store.scheduleBlocks,
         universities: store.universities,
         profile: store.profile,
       });
-      store.showToast('Полная Excel-таблица (9 вкладок) скачана', { type: 'success' });
+      store.showToast('Полная Excel-таблица (8 вкладок) скачана', { type: 'success' });
     } catch (err) {
       console.error(err);
       store.showToast('Не удалось сформировать Excel-файл', { type: 'error' });
@@ -187,12 +182,18 @@ export default function App() {
 
   const handleImportExcelFile = async (file: File) => {
     try {
-      const imported = await importLessonsFromExcel(file);
-      if (!imported.length) {
-        store.showToast('В таблице не найдены уроки', { type: 'info' });
+      const { lessons: importedLessons, exams: importedExams } =
+        await importPlannerDataFromExcel(file);
+      if (!importedLessons.length && !importedExams.length) {
+        store.showToast('В таблице не найдены уроки или пробники', { type: 'info' });
         return;
       }
-      store.importLessonsMerge(imported);
+      if (importedLessons.length > 0) {
+        store.importLessonsMerge(importedLessons);
+      }
+      if (importedExams.length > 0) {
+        store.importExamsMerge(importedExams);
+      }
     } catch {
       store.showToast('Не удалось прочитать Excel/CSV-файл', { type: 'error' });
     }
@@ -251,7 +252,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex min-h-screen text-slate-900 transition-colors dark:text-slate-100 ${
+      className={`flex min-h-screen overflow-x-clip text-slate-900 transition-colors dark:text-slate-100 ${
         store.winterMode
           ? 'bg-sky-50/75 dark:bg-[#060d1c]'
           : 'bg-slate-50 dark:bg-slate-950'
@@ -264,7 +265,6 @@ export default function App() {
         onSelectSubjectFilter={setSubjectFilter}
         lessons={store.lessons}
         dueReviewCount={dueReviewCount}
-        dueFlashcardsCount={dueFlashcardsCount}
         profile={store.profile}
         onOpenSettings={() => setSettingsOpen(true)}
         mobileOpen={mobileMenuOpen}
@@ -290,7 +290,7 @@ export default function App() {
           onOpenTour={() => setTourOpen(true)}
         />
 
-        <main className="mx-auto w-full max-w-[1380px] flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full max-w-[1380px] flex-1 p-3 sm:p-6">
           <div key={activeTab} className="animate-view-enter">
           {activeTab === 'planner' && (
             <PlannerView
@@ -385,18 +385,6 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'flashcards' && (
-            <FlashcardsView
-              flashcards={store.flashcards}
-              subjectFilter={subjectFilter}
-              onSubjectFilterChange={setSubjectFilter}
-              onAddFlashcard={store.addFlashcard}
-              onUpdateFlashcard={store.updateFlashcard}
-              onRateFlashcard={store.rateFlashcard}
-              onRemoveFlashcard={store.removeFlashcard}
-            />
-          )}
-
           {activeTab === 'calendar' && (
             <CalendarView
               lessons={store.lessons}
@@ -442,6 +430,7 @@ export default function App() {
               onScheduleWeakTask={(subj, taskNum, specTitle, lostPoints) =>
                 handleScheduleWeakTask(subj, taskNum, specTitle, lostPoints)
               }
+              onShowToast={store.showToast}
             />
           )}
 
@@ -562,6 +551,7 @@ export default function App() {
         exams={store.exams}
         profile={store.profile}
         isSyncing={store.isSyncing}
+        sheetsSyncError={store.sheetsSyncError}
         isDriveSyncing={store.isDriveSyncing}
         driveNeedsAuth={store.driveNeedsAuth}
         driveUserEmail={store.driveUserEmail}
@@ -569,12 +559,15 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onUpdateProfile={store.updateProfile}
         onToggleWinter={store.toggleWinterMode}
-        onSyncSheets={(urlOverride) => void store.syncSheets(false, urlOverride)}
+        onSyncSheets={(urlOverride, examsUrlOverride) =>
+          void store.syncSheets(false, urlOverride, examsUrlOverride)
+        }
         onConnectGoogleDrive={() => void store.connectAndSyncGoogleDrive()}
         onDisconnectGoogleDrive={() => void store.disconnectGoogleDrive()}
         onSyncDriveFolders={() => void store.syncDriveFolders(false)}
         onExportExcel={() => void handleExportExcel()}
         onImportLessonsMerge={store.importLessonsMerge}
+        onImportExamsMerge={store.importExamsMerge}
         onImportFullBackup={store.importFullBackup}
         onDeleteAllLessons={store.deleteAllLessons}
         onShowToast={store.showToast}
