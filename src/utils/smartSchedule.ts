@@ -9,8 +9,8 @@ import type {
 } from '../types/planner';
 import { addDays, formatDate, todayISO } from './helpers';
 
-export const SCHEDULE_DAY_START_MIN = 8 * 60; // 08:00
-export const SCHEDULE_DAY_END_MIN = 22 * 60 + 30; // 22:30
+export const SCHEDULE_DAY_START_MIN = 0; // 00:00
+export const SCHEDULE_DAY_END_MIN = 24 * 60; // 00:00 следующего дня
 export const SCHEDULE_MIN_WINDOW = 35;
 
 export function timeToMinutes(hhmm: string): number {
@@ -23,6 +23,11 @@ export function minutesToHHMM(totalMin: number): string {
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatWindowEndHHMM(totalMin: number): string {
+  if (totalMin >= SCHEDULE_DAY_END_MIN) return '00:00';
+  return minutesToHHMM(totalMin);
 }
 
 export function weekdayIndexFromISO(iso: string): number {
@@ -48,8 +53,11 @@ export function computeFreeWindowsForDay(
   const intervals: { s: number; e: number }[] = [];
 
   for (const b of dayBlocks) {
-    const s = Math.max(SCHEDULE_DAY_START_MIN, timeToMinutes(b.startTime));
-    const e = Math.min(SCHEDULE_DAY_END_MIN, timeToMinutes(b.endTime));
+    const rawStart = timeToMinutes(b.startTime);
+    let rawEnd = timeToMinutes(b.endTime);
+    if (rawEnd === 0 && rawStart > 0) rawEnd = SCHEDULE_DAY_END_MIN;
+    const s = Math.max(SCHEDULE_DAY_START_MIN, rawStart);
+    const e = Math.min(SCHEDULE_DAY_END_MIN, rawEnd);
     if (e > s) intervals.push({ s, e });
   }
 
@@ -299,7 +307,7 @@ export function buildSmartWindowPlan(params: {
       (w) => ({
         cursorMin: w.startMin,
         endMin: w.endMin,
-        windowRange: `${minutesToHHMM(w.startMin)}–${minutesToHHMM(w.endMin)}`,
+        windowRange: `${minutesToHHMM(w.startMin)}–${formatWindowEndHHMM(w.endMin)}`,
       })
     );
     return {
@@ -383,14 +391,35 @@ export function buildSmartWindowPlan(params: {
 
     type DayType = (typeof days)[number];
     type WinType = DayType['windows'][number];
-    let picked: { day: DayType; win: WinType } | null = null;
+    const findUsableWindow = (
+      wins: WinType[],
+      minNeed: number
+    ): { win: WinType; startMin: number } | null => {
+      // Pass 1: prefer daytime slots (08:00–23:00) over overnight hours
+      for (const w of wins) {
+        const dayStart = Math.max(w.cursorMin, 8 * 60);
+        const dayEnd = Math.min(w.endMin, 23 * 60);
+        if (dayEnd - dayStart >= minNeed) {
+          return { win: w, startMin: dayStart };
+        }
+      }
+      // Pass 2: fallback to any free window across full 00:00–00:00 day
+      for (const w of wins) {
+        if (w.endMin - w.cursorMin >= minNeed) {
+          return { win: w, startMin: w.cursorMin };
+        }
+      }
+      return null;
+    };
+
+    let picked: { day: DayType; win: WinType; startMin: number } | null = null;
 
     if (spreadMode === 'even') {
-      const candidates: { day: DayType; win: WinType; score: number }[] = [];
+      const candidates: { day: DayType; win: WinType; startMin: number; score: number }[] = [];
       for (const day of days) {
         if (day.scheduledMin + neededMin > cap + 30) continue;
-        const win = day.windows.find((w) => w.endMin - w.cursorMin >= neededMin);
-        if (!win) continue;
+        const match = findUsableWindow(day.windows, neededMin);
+        if (!match) continue;
 
         const totalLoadCount = day.assignedCount + day.existingCount;
         const sameSubjectPenalty = day.subjectsOnDay.has(entrySubject) ? 1 : 0;
@@ -399,18 +428,18 @@ export function buildSmartWindowPlan(params: {
           sameSubjectPenalty * 1200 +
           day.scheduledMin * 2 +
           day.offset * 5;
-        candidates.push({ day, win, score });
+        candidates.push({ day, win: match.win, startMin: match.startMin, score });
       }
       candidates.sort((a, b) => a.score - b.score);
       if (candidates.length > 0) {
-        picked = { day: candidates[0].day, win: candidates[0].win };
+        picked = { day: candidates[0].day, win: candidates[0].win, startMin: candidates[0].startMin };
       }
     } else {
       for (const day of days) {
         if (day.scheduledMin + neededMin > cap + 30) continue;
-        const win = day.windows.find((w) => w.endMin - w.cursorMin >= neededMin);
-        if (win) {
-          picked = { day, win };
+        const match = findUsableWindow(day.windows, neededMin);
+        if (match) {
+          picked = { day, win: match.win, startMin: match.startMin };
           break;
         }
       }
@@ -418,8 +447,7 @@ export function buildSmartWindowPlan(params: {
 
     if (!picked) continue;
 
-    const { day, win } = picked;
-    const startMin = win.cursorMin;
+    const { day, win, startMin } = picked;
     const endMin = startMin + neededMin;
     win.cursorMin = endMin + 10; // 10 min break between sessions
     day.scheduledMin += neededMin;
