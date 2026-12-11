@@ -62,12 +62,12 @@ export function FocusWidget({
 
   if (fullscreen) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-50 p-4 sm:p-6 dark:bg-slate-950">
         <button
           type="button"
           onClick={onExitFullscreen}
           aria-label="Выйти из полноэкранного режима"
-          className="absolute top-6 right-6 flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+          className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 sm:top-6 sm:right-6 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           <Minimize2 className="h-4 w-4" />
         </button>
@@ -87,7 +87,7 @@ export function FocusWidget({
           )}
 
           <div
-            className="font-mono text-7xl font-extrabold tracking-tight tabular-nums sm:text-9xl"
+            className="font-mono text-6xl font-extrabold tracking-tight tabular-nums sm:text-9xl"
             style={{ color: accentColor }}
           >
             {timeText}
@@ -136,7 +136,7 @@ export function FocusWidget({
         type="button"
         onClick={onOpen}
         aria-label="Открыть таймер фокуса"
-        className={`fixed right-5 bottom-5 z-40 flex h-11 items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold shadow-lg transition-colors ${
+        className={`fixed right-3 bottom-3 z-40 flex h-11 items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold shadow-lg transition-colors sm:right-5 sm:bottom-5 ${
           focus.running
             ? 'border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950'
             : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -151,7 +151,7 @@ export function FocusWidget({
   }
 
   return (
-    <div className="fixed right-5 bottom-5 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+    <div className="fixed right-3 bottom-3 z-40 w-[340px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:right-5 sm:bottom-5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
