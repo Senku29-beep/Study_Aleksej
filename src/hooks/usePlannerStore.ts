@@ -401,6 +401,7 @@ export function usePlannerStore() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
+  const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
   const [driveNeedsAuth, setDriveNeedsAuth] = useState(true);
   const [driveUserEmail, setDriveUserEmail] = useState<string | null>(null);
 
@@ -1187,6 +1188,7 @@ export function usePlannerStore() {
       try {
         let result;
         let scriptFallbackNote: string | null = null;
+        let usedStaticFallback = false;
         if (scriptUrl) {
           try {
             result = await syncGoogleDriveViaAppsScript(scriptUrl, sources);
@@ -1208,15 +1210,20 @@ export function usePlannerStore() {
                 if (token) {
                   result = await syncGoogleDriveSources(sources, token);
                 } else {
+                  usedStaticFallback = true;
                   result = getBundledDriveSnapshotResult(sources);
                   if (!silent) {
                     if (result.materials.length > 0) {
                       showToast(
-                        `Показаны папки по ссылкам (${result.folders.length} пап., ${result.materials.length} файл.)`,
+                        `Показаны сохранённые материалы (${result.folders.length} пап., ${result.materials.length} файл.)`,
                         { type: 'info' }
                       );
-                    } else if (scriptFallbackNote) {
-                      showToast(scriptFallbackNote, { type: 'warning' });
+                    } else {
+                      showToast(
+                        scriptFallbackNote ||
+                          'На статическом хостинге подключите Apps Script для чтения новых папок Google Диска.',
+                        { type: 'warning' }
+                      );
                     }
                   }
                 }
@@ -1279,6 +1286,19 @@ export function usePlannerStore() {
           };
         });
 
+        if (result.errors.length > 0) {
+          setDriveSyncError(result.errors.join(' · '));
+        } else if (usedStaticFallback && mergedMaterials.length === 0) {
+          setDriveSyncError(
+            scriptFallbackNote ||
+              'На статическом хостинге (GitHub Pages) браузер не может читать новые папки Google Диска напрямую без серверного прокси. Подключите Apps Script в настройках Диска (работает везде за 1 минуту) или откройте приложение через серверную версию.'
+          );
+        } else if (scriptFallbackNote) {
+          setDriveSyncError(scriptFallbackNote);
+        } else {
+          setDriveSyncError(null);
+        }
+
         if (!silent) {
           if (result.errors.length > 0 && mergedMaterials.length === 0) {
             showToast(
@@ -1290,7 +1310,7 @@ export function usePlannerStore() {
               `Синхронизировано: ${mergedFolders.length} пап., ${mergedMaterials.length} файл. (ошибок: ${result.errors.length})`,
               { type: 'warning' }
             );
-          } else {
+          } else if (!usedStaticFallback) {
             showToast(
               `Google Диск синхронизирован: ${mergedFolders.length} пап., ${mergedMaterials.length} файл.`,
               { type: 'success' }
@@ -1311,12 +1331,16 @@ export function usePlannerStore() {
 
         if (err instanceof DriveAuthExpiredError) {
           setDriveNeedsAuth(true);
+          setDriveSyncError('Сессия Google Диска истекла — войдите снова или используйте публичный доступ');
           if (!silent) {
             showToast('Сессия Google Диска истекла — войдите снова', { type: 'warning' });
           }
-        } else if (!silent) {
+        } else {
           const msg = err instanceof Error ? err.message : 'Ошибка синхронизации Google Диска';
-          showToast(msg, { type: 'error' });
+          setDriveSyncError(msg);
+          if (!silent) {
+            showToast(msg, { type: 'error' });
+          }
         }
         return false;
       } finally {
@@ -1869,6 +1893,7 @@ export function usePlannerStore() {
     isSyncing,
     sheetsSyncError,
     isDriveSyncing,
+    driveSyncError,
     driveNeedsAuth,
     driveUserEmail,
     showToast,
