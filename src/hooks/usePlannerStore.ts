@@ -53,7 +53,7 @@ import {
   type MappedSheetExam,
 } from '../utils/helpers';
 import {
-  computeFreeWindowsForDay,
+  computeFreeWindowsForDate,
   minutesToHHMM,
   weekdayIndexFromISO,
 } from '../utils/smartSchedule';
@@ -907,16 +907,13 @@ export function usePlannerStore() {
 
       const cap = profile.dailyCapacityMinutes || 180;
       const dayMinutes = new Map<string, number>();
-      const dayLessonsMap = new Map<string, Lesson[]>();
       prev.forEach((l) => {
         if (l.status !== 'done' && l.date && l.date >= t) {
           dayMinutes.set(l.date, (dayMinutes.get(l.date) || 0) + (Number(l.duration) || 30));
-          const list = dayLessonsMap.get(l.date) || [];
-          list.push(l);
-          dayLessonsMap.set(l.date, list);
         }
       });
 
+      const allScheduledLessons = prev.filter((l) => l.status !== 'done' && l.date && l.date >= t);
       const assignments = new Map<string, { date: string; startTime?: string }>();
       overdue.forEach((l) => {
         const dur = Number(l.duration) || 35;
@@ -925,18 +922,18 @@ export function usePlannerStore() {
           const candidate = addDays(t, dayOffset);
           const used = dayMinutes.get(candidate) || 0;
           if (used + dur <= cap || dayOffset === 13) {
-            const wd = weekdayIndexFromISO(candidate);
-            const dayBlocks = scheduleBlocks.filter((b) => b.weekday === wd);
-            const existingDayLessons = dayLessonsMap.get(candidate) || [];
-            const freeWins = computeFreeWindowsForDay(dayBlocks, existingDayLessons, Math.min(35, dur));
+            const freeWins = computeFreeWindowsForDate(
+              candidate,
+              scheduleBlocks,
+              allScheduledLessons,
+              Math.min(35, dur)
+            );
             const matchedWin = freeWins.find((w) => w.durationMin >= dur);
             const matchedStart = matchedWin ? minutesToHHMM(matchedWin.startMin) : l.startTime;
 
             assignments.set(l.id, { date: candidate, startTime: matchedStart });
             dayMinutes.set(candidate, used + dur);
-            const updatedDayLessons = existingDayLessons.slice();
-            updatedDayLessons.push({ ...l, date: candidate, startTime: matchedStart });
-            dayLessonsMap.set(candidate, updatedDayLessons);
+            allScheduledLessons.push({ ...l, date: candidate, startTime: matchedStart });
             break;
           }
           dayOffset++;
