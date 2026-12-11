@@ -158,8 +158,8 @@ export function CodifierView({
       </section>
 
       {/* Toolbar */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex min-w-[200px] flex-1 items-center gap-2">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex min-w-0 w-full flex-1 items-center gap-2 sm:min-w-[200px]">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -188,7 +188,7 @@ export function CodifierView({
             <option value="В">Высокий (В)</option>
           </select>
 
-          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
             {(
               [
                 { id: 'all', label: 'Все' },
@@ -300,11 +300,11 @@ export function CodifierView({
               key={group.section}
               className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
             >
-              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-3.5 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-950/50">
                 <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                   {group.section}
                 </h3>
-                <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                <span className="shrink-0 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
                   отработано {group.masteredCount} из {group.items.length}
                 </span>
               </div>
@@ -313,7 +313,7 @@ export function CodifierView({
                 {group.items.map((t) => (
                   <div
                     key={t.id}
-                    className="group flex flex-col gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-slate-800/40"
+                    className="group flex flex-col gap-3 px-3.5 py-3 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5 dark:hover:bg-slate-800/40"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline gap-2">
