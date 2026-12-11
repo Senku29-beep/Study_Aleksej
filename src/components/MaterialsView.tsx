@@ -56,6 +56,7 @@ interface MaterialsViewProps {
   driveNeedsAuth: boolean;
   driveUserEmail: string | null;
   isDriveSyncing: boolean;
+  driveSyncError?: string | null;
   onSubjectFilterChange: (s: SubjectKey | '') => void;
   onAddMaterial: (data: Omit<MaterialItem, 'id' | 'createdAt'>) => void;
   onMoveMaterialToFolder: (materialId: string, folderId: string | null) => void;
@@ -109,6 +110,7 @@ export function MaterialsView({
   driveNeedsAuth,
   driveUserEmail,
   isDriveSyncing,
+  driveSyncError,
   onSubjectFilterChange,
   onAddMaterial,
   onMoveMaterialToFolder,
@@ -598,6 +600,26 @@ export function MaterialsView({
         )}
       </div>
 
+      {/* Drive Sync Diagnostic Banner */}
+      {sourceTab === 'drive' && driveSyncError && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="leading-relaxed">{driveSyncError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDrivePanelOpen(true);
+              setAppsScriptOpen(true);
+            }}
+            className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100/70 dark:border-amber-500/40 dark:bg-slate-900 dark:text-amber-200"
+          >
+            Подключить Apps Script / доступ
+          </button>
+        </div>
+      )}
+
       {/* Google Drive Sync & Folders Management Panel */}
       {sourceTab === 'drive' && drivePanelOpen && (
         <section className="space-y-4 rounded-xl border border-sky-200 bg-white p-3.5 sm:p-5 dark:border-sky-500/30 dark:bg-slate-900">
@@ -800,6 +822,18 @@ export function MaterialsView({
 
             {appsScriptOpen && (
               <div className="space-y-3 border-t border-slate-200 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                <ol className="list-inside list-decimal space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <li>
+                    Нажмите <strong>«Скопировать код Apps Script»</strong> и вставьте в новый проект на{' '}
+                    <span className="font-mono text-slate-700 dark:text-slate-200">script.google.com</span>.
+                  </li>
+                  <li>
+                    Выберите <strong>Развернуть → Новое развёртывание → Веб-приложение</strong> и в пункте «Кто имеет доступ» укажите <strong>Все</strong>.
+                  </li>
+                  <li>
+                    Вставьте полученный адрес <span className="font-mono">.../exec</span> ниже — содержимое любых ваших папок начнёт загружаться даже на GitHub Pages.
+                  </li>
+                </ol>
                 <div className="flex flex-wrap items-center gap-2">
                   {driveNeedsAuth ? (
                     <GoogleSignInButton
@@ -1359,7 +1393,8 @@ export function MaterialsView({
                       Содержимое папки «{currentFolderObj.name}» ещё не подгрузилось
                     </p>
                     <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      Нажмите «Синхронизировать» или откройте папку напрямую на Google Диске. Для автоматической загрузки файлов на сайте откройте доступ «Все, у кого есть ссылка — Читатель» либо подключите Apps Script в настройках Диска.
+                      {driveSyncError ||
+                        'Нажмите «Синхронизировать» или откройте папку напрямую на Google Диске. Для автоматической загрузки файлов на сайте откройте доступ «Все, у кого есть ссылка — Читатель» либо подключите Apps Script (обязательно для GitHub Pages).'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1371,6 +1406,17 @@ export function MaterialsView({
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${isDriveSyncing ? 'animate-spin' : ''}`} />
                       <span>{isDriveSyncing ? 'Синхронизация…' : 'Синхронизировать'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrivePanelOpen(true);
+                        setAppsScriptOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <Code2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                      <span>Настроить Apps Script</span>
                     </button>
                     {currentFolderObj.driveUrl && isHttpUrl(currentFolderObj.driveUrl) && (
                       <a
