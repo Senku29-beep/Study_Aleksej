@@ -5,7 +5,6 @@ import type {
   CodifierTopic,
   ExamsData,
   ExamSubjectKey,
-  FlashcardItem,
   Lesson,
   LessonFile,
   MaterialFolder,
@@ -17,14 +16,23 @@ import type {
   UserProfile,
   WeeklyBlock,
 } from '../types/planner';
-import { calcStreak, generateId, getSubjectInfo, guessFileType, isHttpUrl, mapSheetRows, parseCSV } from './helpers';
+import {
+  calcStreak,
+  generateId,
+  getSubjectInfo,
+  guessFileType,
+  isHttpUrl,
+  mapSheetExams,
+  mapSheetRows,
+  parseCSV,
+  type MappedSheetExam,
+} from './helpers';
 
 export interface FullExcelExportPayload {
   lessons: Lesson[];
   exams: ExamsData;
   codifierTopics: CodifierTopic[];
   mistakes: MistakeItem[];
-  flashcards: FlashcardItem[];
   materials: MaterialItem[];
   materialFolders: MaterialFolder[];
   scheduleBlocks: WeeklyBlock[];
@@ -295,7 +303,6 @@ export async function exportFullPlannerToExcel(payload: FullExcelExportPayload) 
     exams,
     codifierTopics,
     mistakes,
-    flashcards,
     materials,
     materialFolders,
     scheduleBlocks,
@@ -331,7 +338,6 @@ export async function exportFullPlannerToExcel(payload: FullExcelExportPayload) 
     ? Math.round((masteredTopics / codifierTopics.length) * 100)
     : 0;
   const masteredMistakes = mistakes.filter((m) => m.mastered).length;
-  const dueFlashcards = flashcards.filter((c) => c.nextReviewDate <= todayIso).length;
   const weeklyScheduleMin = scheduleBlocks.reduce(
     (s, b) => s + Math.max(0, timeToMinutes(b.endTime) - timeToMinutes(b.startTime)),
     0
@@ -440,11 +446,6 @@ export async function exportFullPlannerToExcel(payload: FullExcelExportPayload) 
       label: 'Повторение и ошибки',
       value: `${masteredMistakes} / ${mistakes.length}`,
       note: `Закрыто ошибок: ${masteredMistakes} · На повторении: ${mistakes.length - masteredMistakes}`,
-    },
-    {
-      label: 'Флеш-карточки',
-      value: flashcards.length,
-      note: `К повторению сегодня: ${dueFlashcards}`,
     },
     {
       label: 'Материалы и расписание',
@@ -849,6 +850,7 @@ export async function exportFullPlannerToExcel(payload: FullExcelExportPayload) 
     ]);
     styleTotalRow(totalExamRow, examCols, { 2: '0 "проб."', 4: '0.0', 5: '0.0', 6: '0' });
   }
+
   // =========================================================================
   // 4. КОДИФИКАТОР ЕГЭ
   // =========================================================================
@@ -966,69 +968,7 @@ export async function exportFullPlannerToExcel(payload: FullExcelExportPayload) 
   }
 
   // =========================================================================
-  // 6. ФЛЕШ-КАРТОЧКИ
-  // =========================================================================
-  const fcCols: TableColumnSpec[] = [
-    { header: 'Предмет', width: 22, align: 'left' },
-    { header: 'Тип', width: 13, align: 'center' },
-    { header: 'Вопрос / Лицевая сторона', width: 40, align: 'left' },
-    { header: 'Ответ / Правило', width: 42, align: 'left' },
-    { header: 'Неверные варианты (тест)', width: 34, align: 'left' },
-    { header: 'След. повтор', width: 14, align: 'center' },
-    { header: 'Интервал (дн.)', width: 14, align: 'center', numFmt: '0' },
-    { header: 'Повторений', width: 12, align: 'center', numFmt: '0' },
-  ];
-  const wsFc = initStyledSheet(
-    wb,
-    'Флеш-карточки',
-    'Трекер формул, ударений и правил',
-    `Всего карточек: ${flashcards.length} · К повторению сегодня: ${dueFlashcards}`,
-    fcCols,
-    '0284C7'
-  );
-
-  const kindLabel: Record<FlashcardItem['kind'], string> = {
-    formula: 'Формула',
-    word: 'Слово',
-    rule: 'Правило',
-  };
-
-  if (flashcards.length === 0) {
-    addEmptyNotice(wsFc, fcCols.length, 'Флеш-карточки пока не добавлены.');
-  } else {
-    flashcards.forEach((c, idx) => {
-      const subjLabel = getSubjectInfo(c.subject)?.label || c.subject;
-      const vals = [
-        subjLabel,
-        kindLabel[c.kind] || c.kind,
-        c.front,
-        c.back,
-        c.wrongOptions?.length ? c.wrongOptions.join(' | ') : '—',
-        fmtDateRu(c.nextReviewDate),
-        c.intervalDays,
-        c.reviewsCount,
-      ];
-      const r = wsFc.addRow(vals);
-      styleSubjectCell(r.getCell(1), c.subject);
-      finalizeDataRow(r, fcCols, idx, vals);
-    });
-
-    const lastFcRow = wsFc.rowCount;
-    const totalFcRow = wsFc.addRow([
-      'Итого',
-      '',
-      { formula: `COUNTA(C4:C${lastFcRow})` },
-      '',
-      '',
-      'Среднее:',
-      { formula: `AVERAGE(G4:G${lastFcRow})` },
-      { formula: `SUM(H4:H${lastFcRow})` },
-    ]);
-    styleTotalRow(totalFcRow, fcCols, { 2: '0 "карт."', 6: '0.0', 7: '0' });
-  }
-
-  // =========================================================================
-  // 7. МАТЕРИАЛЫ И ШПАРГАЛКИ
+  // 6. МАТЕРИАЛЫ И ШПАРГАЛКИ
   // =========================================================================
   const matCols: TableColumnSpec[] = [
     { header: 'Предмет', width: 22, align: 'left' },
@@ -1258,22 +1198,26 @@ export async function downloadLessonsTemplateExcel() {
   };
 
   const cols: TableColumnSpec[] = [
+    { header: 'Тип', width: 12, align: 'center' },
     { header: 'Дата', width: 13, align: 'center' },
     { header: 'Время начала', width: 14, align: 'center' },
     { header: 'Длительность (мин)', width: 18, align: 'center', numFmt: '0' },
     { header: 'Статус', width: 14, align: 'center' },
     { header: 'Предмет', width: 24, align: 'left' },
-    { header: 'Урок', width: 42, align: 'left' },
+    { header: 'Название', width: 40, align: 'left' },
     { header: 'Платформа', width: 16, align: 'left' },
     { header: 'Приоритет', width: 13, align: 'center' },
-    { header: 'Ссылка', width: 26, align: 'left' },
-    { header: 'Подзадачи', width: 38, align: 'left' },
-    { header: 'Файлы', width: 26, align: 'left' },
+    { header: 'Первичный балл', width: 15, align: 'center', numFmt: '0' },
+    { header: 'Вторичный балл', width: 15, align: 'center', numFmt: '0' },
+    { header: 'Баллы по заданиям', width: 34, align: 'left' },
+    { header: 'Ссылка', width: 24, align: 'left' },
+    { header: 'Подзадачи', width: 34, align: 'left' },
+    { header: 'Файлы', width: 24, align: 'left' },
     { header: 'Выполнено', width: 13, align: 'center' },
-    { header: 'Заметки', width: 34, align: 'left' },
+    { header: 'Заметки', width: 32, align: 'left' },
   ];
 
-  const ws = wb.addWorksheet('Уроки', {
+  const ws = wb.addWorksheet('Уроки и пробники', {
     properties: { tabColor: { argb: '059669' } },
   });
   applyPrintAndView(ws, 1);
@@ -1294,10 +1238,11 @@ export async function downloadLessonsTemplateExcel() {
     c.alignment = { horizontal: col.align ?? 'left', vertical: 'middle', wrapText: true };
     c.border = THIN_BORDER;
   });
-  ws.autoFilter = 'A1:M1';
+  ws.autoFilter = 'A1:Q1';
 
   const sampleRows: (string | number)[][] = [
     [
+      'Урок',
       today,
       '16:00',
       45,
@@ -1306,6 +1251,9 @@ export async function downloadLessonsTemplateExcel() {
       'Параметры (№18): графический метод',
       '100балльный',
       'Высокий',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Повторить окружности | Решить 5 задач',
       'https://fipi.ru/ege',
@@ -1313,6 +1261,7 @@ export async function downloadLessonsTemplateExcel() {
       'Обратить внимание на ОДЗ',
     ],
     [
+      'Урок',
       today,
       '17:15',
       50,
@@ -1321,6 +1270,9 @@ export async function downloadLessonsTemplateExcel() {
       'Электромагнитная индукция (№24)',
       'Вебиум',
       'Высокий',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Правило Ленца | Задачи на контур',
       'https://fipi.ru/ege',
@@ -1328,6 +1280,7 @@ export async function downloadLessonsTemplateExcel() {
       'Выписать формулы ЭДС',
     ],
     [
+      'Урок',
       plusDay(1),
       '15:30',
       60,
@@ -1336,6 +1289,9 @@ export async function downloadLessonsTemplateExcel() {
       'Сочинение ЕГЭ (№27): комментарий проблемы',
       'Вебиум',
       'Средний',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Найти 2 примера | Связка и анализ',
       'https://fipi.ru/ege',
@@ -1343,6 +1299,7 @@ export async function downloadLessonsTemplateExcel() {
       'Проверить речевые клише',
     ],
     [
+      'Урок',
       plusDay(1),
       '18:00',
       50,
@@ -1351,6 +1308,9 @@ export async function downloadLessonsTemplateExcel() {
       'Задание №27: кластеризация точек',
       'Школково',
       'Средний',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Написать код в Python | Проверить центроиды',
       'https://fipi.ru/ege',
@@ -1358,60 +1318,109 @@ export async function downloadLessonsTemplateExcel() {
       'Сравнить ответы для A и B',
     ],
     [
-      plusDay(2),
-      '16:30',
-      40,
+      'Пробник',
+      today,
+      '10:00',
+      235,
       'Выполнено',
       'Профильная математика',
-      'Стереометрия №14: метод координат',
-      'Школково',
-      'Низкий',
-      'https://youtube.com/',
-      'Угол между плоскостями | Сделать чертёж',
-      'https://fipi.ru/ege',
+      'Вариант СтатГрад №1',
+      '',
+      '',
+      20,
+      84,
+      '1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 0 0 0',
+      '',
+      '',
+      '',
       '100%',
-      'Готово к повторению через 3 дня',
+      'Ошибки в №17 и №18, повторить параметры',
+    ],
+    [
+      'Пробник',
+      plusDay(2),
+      '10:00',
+      210,
+      'Выполнено',
+      'Русский язык',
+      'Вариант ФИПИ №3',
+      '',
+      '',
+      43,
+      81,
+      '',
+      '',
+      '',
+      '',
+      '100%',
+      'Сочинение 20/22, повторить №8',
+    ],
+    [
+      'Пробник',
+      plusDay(3),
+      '10:00',
+      235,
+      'План',
+      'Физика',
+      'Пробник Демидовой (вариант 5)',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '0%',
+      'Писать на бланках с таймером КИМ',
     ],
   ];
 
   sampleRows.forEach((vals, idx) => {
     const r = ws.addRow(vals);
-    styleStatusCell(r.getCell(4), vals[3] === 'Выполнено' ? 'green' : 'amber');
-    styleSubjectCell(r.getCell(5), String(vals[4]));
-    styleStatusCell(
-      r.getCell(8),
-      vals[7] === 'Высокий' ? 'red' : vals[7] === 'Средний' ? 'blue' : 'neutral'
-    );
+    styleStatusCell(r.getCell(1), vals[0] === 'Пробник' ? 'blue' : 'neutral');
+    styleStatusCell(r.getCell(5), vals[4] === 'Выполнено' ? 'green' : 'amber');
+    styleSubjectCell(r.getCell(6), String(vals[5]));
+    if (vals[8]) {
+      styleStatusCell(
+        r.getCell(9),
+        vals[8] === 'Высокий' ? 'red' : vals[8] === 'Средний' ? 'blue' : 'neutral'
+      );
+    }
     finalizeDataRow(r, cols, idx, vals);
   });
 
   // Reference Sheet: Памятка
   const guideCols: TableColumnSpec[] = [
     { header: 'Колонка', width: 22, align: 'left' },
-    { header: 'Допустимые значения и формат', width: 68, align: 'left' },
+    { header: 'Допустимые значения и формат', width: 72, align: 'left' },
   ];
   const wsGuide = initStyledSheet(
     wb,
     'Памятка',
-    'Как заполнять шаблон уроков',
-    'Подходит для загрузки в Google Таблицы (Файл → Импортировать) и обратного импорта в планер',
+    'Как заполнять шаблон уроков и пробников',
+    'Подходит для Google Таблиц (Файл → Импортировать) и обратного импорта в планер',
     guideCols,
     '059669'
   );
   const guideRows = [
+    ['Тип', 'Урок (или оставьте пустым) либо Пробник — для синхронизации пробников ЕГЭ'],
     ['Дата', 'Формат ГГГГ-ММ-ДД (например, 2026-12-09) или ДД.ММ.ГГГГ'],
-    ['Время начала', 'Формат ЧЧ:ММ (например, 16:00). Можно оставить пустым'],
-    ['Длительность (мин)', 'Число минут на урок (например, 45)'],
+    ['Время начала', 'Формат ЧЧ:ММ (например, 16:00). Для пробников необязательно'],
+    ['Длительность (мин)', 'Минуты на урок (45) или фактическое время пробника (235)'],
     ['Статус', 'План или Выполнено'],
     ['Предмет', 'Русский язык, Профильная математика, Информатика, Физика'],
-    ['Урок', 'Любое понятное название темы или задания'],
-    ['Платформа', '100балльный, Вебиум, Школково, YouTube и др.'],
-    ['Приоритет', 'Высокий, Средний или Низкий'],
+    ['Название', 'Тема урока или название/вариант пробника ЕГЭ'],
+    ['Платформа', '100балльный, Вебиум, Школково, YouTube и др. (для уроков)'],
+    ['Приоритет', 'Высокий, Средний или Низкий (для уроков)'],
+    ['Первичный балл', 'Первичный балл пробника (заполняется только для Тип = Пробник)'],
+    ['Вторичный балл', 'Тестовый балл 0–100 (если пусто — пересчитается по шкале ЕГЭ)'],
+    ['Баллы по заданиям', 'Через пробел (1 1 0 2 ...) или №1:1 №8:2 №13:2 (для Тип = Пробник)'],
     ['Ссылка', 'URL видео или вебинара (https://...)'],
-    ['Подзадачи', 'Несколько пунктов разделяйте вертикальной чертой: Пункт 1 | Пункт 2'],
+    ['Подзадачи', 'Пункты через вертикальную черту: Пункт 1 | Пункт 2'],
     ['Файлы', 'Ссылки на конспекты или материалы (через | если несколько)'],
     ['Выполнено', '0%..100% или Да / Нет'],
-    ['Заметки', 'Короткий комментарий или акцент по теме'],
+    ['Заметки', 'Короткий комментарий, разбор ошибок или акцент по теме'],
   ];
   guideRows.forEach((g, idx) => {
     const r = wsGuide.addRow(g);
@@ -1425,20 +1434,42 @@ export async function downloadLessonsTemplateExcel() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Шаблон_уроков_ЕГЭ.xlsx`;
+  a.download = `Шаблон_планера_ЕГЭ.xlsx`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
-export async function importLessonsFromExcel(file: File): Promise<Lesson[]> {
+function normalizeSpreadsheetCellForCsv(val: unknown): string {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    if (val.getFullYear() <= 1901) {
+      return `${String(val.getHours()).padStart(2, '0')}:${String(val.getMinutes()).padStart(2, '0')}`;
+    }
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+  }
+  return String(val ?? '').trim();
+}
+
+export async function importPlannerDataFromExcel(
+  file: File
+): Promise<{ lessons: Lesson[]; exams: MappedSheetExam[] }> {
   if (file.name.toLowerCase().endsWith('.csv')) {
     const text = await file.text();
-    return mapSheetRows(parseCSV(text)).map((l, i) => ({
+    const rows = parseCSV(text);
+    const lessons = mapSheetRows(rows).map((l, i) => ({
       ...l,
       id: generateId('csv'),
-      source: 'local',
+      source: 'local' as const,
       createdAt: Date.now() + i,
     }));
+    const exams = mapSheetExams(rows).map((item, i) => ({
+      ...item,
+      attempt: {
+        ...item.attempt,
+        id: generateId(`ex_csv_${i}`),
+        source: 'local' as const,
+      },
+    }));
+    return { lessons, exams };
   }
 
   const buf = await file.arrayBuffer();
@@ -1452,169 +1483,234 @@ export async function importLessonsFromExcel(file: File): Promise<Lesson[]> {
   let headerRowIdx = -1;
   for (let r = 0; r < Math.min(6, rows.length); r++) {
     const joined = (rows[r] || []).map((c) => String(c).trim().toLowerCase()).join('|');
-    if (joined.includes('тема') || joined.includes('урок') || joined.includes('предмет')) {
+    if (
+      joined.includes('тема') ||
+      joined.includes('урок') ||
+      joined.includes('название') ||
+      joined.includes('предмет')
+    ) {
       headerRowIdx = r;
       break;
     }
   }
-  if (headerRowIdx < 0 || rows.length <= headerRowIdx + 1) return [];
-
-  const headerRow = rows[headerRowIdx].map((h) => String(h).trim().toLowerCase());
-  const idx = {
-    title: headerRow.findIndex((h) => h.includes('тема') || h === 'урок'),
-    subjects: headerRow.findIndex((h) => h.includes('предмет')),
-    platform: headerRow.findIndex((h) => h.includes('платформ')),
-    duration: headerRow.findIndex((h) => h.includes('длительн') || h.includes('мин')),
-    date: headerRow.findIndex((h) => h.includes('дата') || h === 'date'),
-    startTime: headerRow.findIndex(
-      (h) =>
-        !h.includes('мин') &&
-        !h.includes('длительн') &&
-        (h === 'время' || h.includes('время начала') || h.includes('начало'))
-    ),
-    status: headerRow.findIndex((h) => h.includes('статус')),
-    priority: headerRow.findIndex((h) => h.includes('приоритет') || h.includes('важн')),
-    link: headerRow.findIndex((h) => h.includes('ссылка') || h === 'link'),
-    notes: headerRow.findIndex((h) => h.includes('заметк')),
-    subtasks: headerRow.findIndex((h) => h.includes('подзадач')),
-    files: headerRow.findIndex((h) => h.includes('файл')),
-    completed: headerRow.findIndex((h) => h.includes('завершен')),
-  };
 
   const imported: Lesson[] = [];
+  let importedExams: MappedSheetExam[] = [];
 
-  for (let i = headerRowIdx + 1; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r || !r.some((c) => String(c).trim() !== '')) continue;
-    const firstCell = String(r[0] ?? '').trim().toLowerCase();
-    if (firstCell === 'итого' || firstCell.startsWith('итого ') || firstCell.startsWith('#')) continue;
+  if (headerRowIdx >= 0 && rows.length > headerRowIdx + 1) {
+    const strRows = rows
+      .slice(headerRowIdx)
+      .map((r) => (r || []).map((cell) => normalizeSpreadsheetCellForCsv(cell)));
+    importedExams = mapSheetExams(strRows).map((item, i) => ({
+      ...item,
+      attempt: {
+        ...item.attempt,
+        id: generateId(`ex_xl_${i}`),
+        source: 'local' as const,
+      },
+    }));
 
-    const get = (key: keyof typeof idx) => (idx[key] >= 0 ? String(r[idx[key]] ?? '').trim() : '');
-    const title = get('title');
-    const subjectsStr = get('subjects');
-    const platform = get('platform') === '—' ? '' : get('platform');
-    const duration = get('duration').replace(/[^\d]/g, '');
-    const dateRaw = idx.date >= 0 ? r[idx.date] : '';
-    const startTimeCell = idx.startTime >= 0 ? r[idx.startTime] : '';
-    const statusStr = get('status');
-    const prioStr = get('priority').toLowerCase();
-    const linkRaw = get('link') === '—' ? '' : get('link');
-    const notesStr = get('notes') === '—' ? '' : get('notes');
-    const subtasksStr = get('subtasks') === '—' ? '' : get('subtasks');
-    const filesStr = get('files') === '—' ? '' : get('files');
-    const completedRaw = idx.completed >= 0 ? r[idx.completed] : '';
+    const headerRow = rows[headerRowIdx].map((h) => String(h).trim().toLowerCase());
+    const idx = {
+      type: headerRow.findIndex((h) => h === 'тип' || h.includes('тип')),
+      title: headerRow.findIndex(
+        (h) => h.includes('тема') || h === 'урок' || h.includes('название')
+      ),
+      subjects: headerRow.findIndex((h) => h.includes('предмет')),
+      platform: headerRow.findIndex((h) => h.includes('платформ')),
+      duration: headerRow.findIndex((h) => h.includes('длительн') || h.includes('мин')),
+      date: headerRow.findIndex((h) => h.includes('дата') || h === 'date'),
+      startTime: headerRow.findIndex(
+        (h) =>
+          !h.includes('мин') &&
+          !h.includes('длительн') &&
+          (h === 'время' || h.includes('время начала') || h.includes('начало'))
+      ),
+      status: headerRow.findIndex((h) => h.includes('статус')),
+      priority: headerRow.findIndex((h) => h.includes('приоритет') || h.includes('важн')),
+      link: headerRow.findIndex((h) => h.includes('ссылка') || h === 'link'),
+      notes: headerRow.findIndex((h) => h.includes('заметк')),
+      subtasks: headerRow.findIndex((h) => h.includes('подзадач')),
+      files: headerRow.findIndex((h) => h.includes('файл')),
+      completed: headerRow.findIndex((h) => h.includes('завершен')),
+    };
 
-    if (!title && !linkRaw && !subtasksStr) continue;
+    for (let i = headerRowIdx + 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || !r.some((c) => String(c).trim() !== '')) continue;
+      const firstCell = String(r[0] ?? '').trim().toLowerCase();
+      if (firstCell === 'итого' || firstCell.startsWith('итого ') || firstCell.startsWith('#')) continue;
 
-    const subjectLow = subjectsStr.toLowerCase();
-    const subjectTokens = subjectLow.split(/[,;/|&\s]+/).filter(Boolean);
-    const subjects: SubjectKey[] = [];
-    SUBJECTS.forEach((s) => {
-      if (
-        subjectLow.includes(s.label.toLowerCase()) ||
-        subjectTokens.includes(s.short.toLowerCase())
-      ) {
-        if (!subjects.includes(s.key)) subjects.push(s.key);
-      }
-    });
-    if (subjectLow.includes('матем') && !subjects.includes('math')) subjects.push('math');
-    if (subjectLow.includes('рус') && !subjects.includes('russian')) subjects.push('russian');
-    if (subjectLow.includes('физ') && !subjects.includes('physics')) subjects.push('physics');
-    if (subjectLow.includes('инф') && !subjects.includes('informatics')) subjects.push('informatics');
+      const get = (key: keyof typeof idx) => (idx[key] >= 0 ? String(r[idx[key]] ?? '').trim() : '');
+      const typeStr = get('type').toLowerCase();
+      if (/пробник|ким|exam|mock/i.test(typeStr)) continue;
 
-    const subtasks: Subtask[] = [];
-    if (subtasksStr) {
-      subtasksStr.split(/[\n;|]+/).forEach((part) => {
-        const text = part.trim();
-        if (!text || /https?:\/\//i.test(text)) return;
-        const isDone = /^[✓√v]/i.test(text);
-        const cleanText = text.replace(/^[✓○\-v√\s]+/, '').trim();
-        if (cleanText && !isHttpUrl(cleanText)) {
-          subtasks.push({ text: cleanText, done: isDone });
+      const title = get('title');
+      const subjectsStr = get('subjects');
+      const platform = get('platform') === '—' ? '' : get('platform');
+      const duration = get('duration').replace(/[^\d]/g, '');
+      const dateRaw = idx.date >= 0 ? r[idx.date] : '';
+      const startTimeCell = idx.startTime >= 0 ? r[idx.startTime] : '';
+      const statusStr = get('status');
+      const prioStr = get('priority').toLowerCase();
+      const linkRaw = get('link') === '—' ? '' : get('link');
+      const notesStr = get('notes') === '—' ? '' : get('notes');
+      const subtasksStr = get('subtasks') === '—' ? '' : get('subtasks');
+      const filesStr = get('files') === '—' ? '' : get('files');
+      const completedRaw = idx.completed >= 0 ? r[idx.completed] : '';
+
+      if (!title && !linkRaw && !subtasksStr) continue;
+
+      const subjectLow = subjectsStr.toLowerCase();
+      const subjectTokens = subjectLow.split(/[,;/|&\s]+/).filter(Boolean);
+      const subjects: SubjectKey[] = [];
+      SUBJECTS.forEach((s) => {
+        if (
+          subjectLow.includes(s.label.toLowerCase()) ||
+          subjectTokens.includes(s.short.toLowerCase())
+        ) {
+          if (!subjects.includes(s.key)) subjects.push(s.key);
         }
       });
-    }
+      if (subjectLow.includes('матем') && !subjects.includes('math')) subjects.push('math');
+      if (subjectLow.includes('рус') && !subjects.includes('russian')) subjects.push('russian');
+      if (subjectLow.includes('физ') && !subjects.includes('physics')) subjects.push('physics');
+      if (subjectLow.includes('инф') && !subjects.includes('informatics')) subjects.push('informatics');
 
-    const files: LessonFile[] = [];
-    if (filesStr) {
-      filesStr.split(/[\n;|]+/).forEach((part) => {
-        const text = part.trim();
-        if (!text || !text.includes('http')) return;
-        const urlMatch = text.match(/(https?:\/\/[^\s,;"'<>]+)/);
-        if (!urlMatch) return;
-        const url = urlMatch[1];
-        let name = text.replace(url, '').replace(/[—\-:]\s*$/, '').trim();
-        if (!name) name = 'Материал';
-        files.push({ name, url, type: guessFileType(url) });
+      const subtasks: Subtask[] = [];
+      if (subtasksStr) {
+        subtasksStr.split(/[\n;|]+/).forEach((part) => {
+          const text = part.trim();
+          if (!text || /https?:\/\//i.test(text)) return;
+          const isDone = /^[✓√v]/i.test(text);
+          const cleanText = text.replace(/^[✓○\-v√\s]+/, '').trim();
+          if (cleanText && !isHttpUrl(cleanText)) {
+            subtasks.push({ text: cleanText, done: isDone });
+          }
+        });
+      }
+
+      const files: LessonFile[] = [];
+      if (filesStr) {
+        filesStr.split(/[\n;|]+/).forEach((part) => {
+          const text = part.trim();
+          if (!text || !text.includes('http')) return;
+          const urlMatch = text.match(/(https?:\/\/[^\s,;"'<>]+)/);
+          if (!urlMatch) return;
+          const url = urlMatch[1];
+          let name = text.replace(url, '').replace(/[—\-:]\s*$/, '').trim();
+          if (!name) name = 'Материал';
+          files.push({ name, url, type: guessFileType(url) });
+        });
+      }
+
+      const parseAnyDate = (val: unknown): string => {
+        if (val instanceof Date && !isNaN(val.getTime())) {
+          return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+        }
+        const str = String(val ?? '').trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+        const ru = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+        if (ru) return `${ru[3]}-${ru[2].padStart(2, '0')}-${ru[1].padStart(2, '0')}`;
+        return '';
+      };
+
+      const parseAnyTime = (val: unknown): string | undefined => {
+        if (val instanceof Date && !isNaN(val.getTime())) {
+          return `${String(val.getHours()).padStart(2, '0')}:${String(val.getMinutes()).padStart(2, '0')}`;
+        }
+        if (typeof val === 'number' && val > 0 && val < 1) {
+          const totalMin = Math.round(val * 24 * 60);
+          return `${String(Math.floor(totalMin / 60) % 24).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+        }
+        const str = String(val ?? '').trim();
+        const timeMatch = str.match(/^(\d{1,2})[:.](\d{2})/);
+        if (!timeMatch) return undefined;
+        const hh = Number(timeMatch[1]);
+        const mm = Number(timeMatch[2]);
+        if (hh > 23 || mm > 59) return undefined;
+        return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      };
+
+      const startTime = parseAnyTime(startTimeCell);
+
+      const priority =
+        prioStr.includes('выс') || prioStr.includes('важ') || prioStr === 'high'
+          ? 'high'
+          : prioStr.includes('низ') || prioStr === 'low'
+            ? 'low'
+            : 'medium';
+
+      const dateStr = parseAnyDate(dateRaw);
+      const completedDateStr = parseAnyDate(completedRaw);
+      let completedAt: string | undefined = completedDateStr
+        ? `${completedDateStr}T12:00:00.000Z`
+        : undefined;
+
+      const isDone = /сдел|готов|выполн|done/i.test(statusStr);
+      if (isDone && !completedAt && dateStr) {
+        completedAt = `${dateStr}T12:00:00.000Z`;
+      }
+
+      imported.push({
+        id: generateId('xl'),
+        title: title || 'Урок без названия',
+        subjects,
+        platform,
+        duration,
+        date: dateStr,
+        startTime,
+        status: isDone ? 'done' : 'planned',
+        link: linkRaw && isHttpUrl(linkRaw) ? linkRaw : '',
+        subtasks,
+        files,
+        completedAt,
+        createdAt: Date.now() + i,
+        priority,
+        notes: notesStr,
       });
     }
-
-    const parseAnyDate = (val: unknown): string => {
-      if (val instanceof Date && !isNaN(val.getTime())) {
-        return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
-      }
-      const str = String(val ?? '').trim();
-      if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
-      const ru = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-      if (ru) return `${ru[3]}-${ru[2].padStart(2, '0')}-${ru[1].padStart(2, '0')}`;
-      return '';
-    };
-
-    const parseAnyTime = (val: unknown): string | undefined => {
-      if (val instanceof Date && !isNaN(val.getTime())) {
-        return `${String(val.getHours()).padStart(2, '0')}:${String(val.getMinutes()).padStart(2, '0')}`;
-      }
-      if (typeof val === 'number' && val > 0 && val < 1) {
-        const totalMin = Math.round(val * 24 * 60);
-        return `${String(Math.floor(totalMin / 60) % 24).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
-      }
-      const str = String(val ?? '').trim();
-      const timeMatch = str.match(/^(\d{1,2})[:.](\d{2})/);
-      if (!timeMatch) return undefined;
-      const hh = Number(timeMatch[1]);
-      const mm = Number(timeMatch[2]);
-      if (hh > 23 || mm > 59) return undefined;
-      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-    };
-
-    const startTime = parseAnyTime(startTimeCell);
-
-    const priority =
-      prioStr.includes('выс') || prioStr.includes('важ') || prioStr === 'high'
-        ? 'high'
-        : prioStr.includes('низ') || prioStr === 'low'
-          ? 'low'
-          : 'medium';
-
-    const dateStr = parseAnyDate(dateRaw);
-    const completedDateStr = parseAnyDate(completedRaw);
-    let completedAt: string | undefined = completedDateStr
-      ? `${completedDateStr}T12:00:00.000Z`
-      : undefined;
-
-    const isDone = /сдел|готов|выполн|done/i.test(statusStr);
-    if (isDone && !completedAt && dateStr) {
-      completedAt = `${dateStr}T12:00:00.000Z`;
-    }
-
-    imported.push({
-      id: generateId('xl'),
-      title: title || 'Урок без названия',
-      subjects,
-      platform,
-      duration,
-      date: dateStr,
-      startTime,
-      status: isDone ? 'done' : 'planned',
-      link: linkRaw && isHttpUrl(linkRaw) ? linkRaw : '',
-      subtasks,
-      files,
-      completedAt,
-      createdAt: Date.now() + i,
-      priority,
-      notes: notesStr,
-    });
   }
 
-  return imported;
+  // Also check if workbook has a dedicated "Пробники" sheet
+  const examsSheetName = wb.SheetNames.find(
+    (n) => n !== targetSheetName && /пробник|exam/i.test(n)
+  );
+  if (examsSheetName) {
+    const eWs = wb.Sheets[examsSheetName];
+    const eRows = XLSX.utils.sheet_to_json<unknown[]>(eWs, { header: 1, raw: true, defval: '' });
+    let eHeader = -1;
+    for (let r = 0; r < Math.min(6, eRows.length); r++) {
+      const joined = (eRows[r] || []).map((c) => String(c).trim().toLowerCase()).join('|');
+      if (joined.includes('предмет') && (joined.includes('дата') || joined.includes('вторич'))) {
+        eHeader = r;
+        break;
+      }
+    }
+    if (eHeader >= 0 && eRows.length > eHeader + 1) {
+      const eStrRows = eRows
+        .slice(eHeader)
+        .filter((r) => {
+          const first = String((r || [])[0] ?? '').trim().toLowerCase();
+          return !first.startsWith('средне') && !first.startsWith('итого');
+        })
+        .map((r) => (r || []).map((cell) => normalizeSpreadsheetCellForCsv(cell)));
+      const extraExams = mapSheetExams(eStrRows, { allowUntypedExamSheet: true }).map((item, i) => ({
+        ...item,
+        attempt: {
+          ...item.attempt,
+          id: generateId(`ex_xl2_${i}`),
+          source: 'local' as const,
+        },
+      }));
+      importedExams = [...importedExams, ...extraExams];
+    }
+  }
+
+  return { lessons: imported, exams: importedExams };
+}
+
+export async function importLessonsFromExcel(file: File): Promise<Lesson[]> {
+  const { lessons } = await importPlannerDataFromExcel(file);
+  return lessons;
 }
