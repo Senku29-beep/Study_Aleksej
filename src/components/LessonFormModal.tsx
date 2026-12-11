@@ -10,6 +10,7 @@ import {
   isHttpUrl,
   todayISO,
 } from '../utils/helpers';
+import { minutesToHHMM, SCHEDULE_DAY_END_MIN, timeToMinutes } from '../utils/smartSchedule';
 
 interface LessonFormModalProps {
   open: boolean;
@@ -231,6 +232,23 @@ export function LessonFormModal({
                     onChange={(e) => setStartTime(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:[color-scheme:dark]"
                   />
+                  {(() => {
+                    if (!startTime) return null;
+                    const durNum = Number(duration);
+                    if (!Number.isFinite(durNum) || durNum <= 0) return null;
+                    const absEnd = timeToMinutes(startTime) + durNum;
+                    if (absEnd <= SCHEDULE_DAY_END_MIN) return null;
+                    const extraDays = Math.floor((absEnd - 1) / SCHEDULE_DAY_END_MIN);
+                    const endClock =
+                      absEnd % SCHEDULE_DAY_END_MIN === 0
+                        ? '00:00'
+                        : minutesToHHMM(absEnd % SCHEDULE_DAY_END_MIN);
+                    return (
+                      <div className="mt-1 font-mono text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                        После 00:00 перейдёт на +{extraDays} дн. (до {endClock})
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
