@@ -357,7 +357,65 @@ export async function syncGoogleDriveSources(
     }
   }
 
+  ensureConfiguredDriveRoots(foldersOut, sources, resolvedLabels);
   return { folders: foldersOut, materials: materialsOut, resolvedLabels, errors };
+}
+
+export function ensureConfiguredDriveRoots(
+  folders: MaterialFolder[],
+  sources: DriveFolderSource[],
+  resolvedLabels?: Record<string, string>
+): MaterialFolder[] {
+  const existingIds = new Set(folders.map((f) => f.id));
+  const existingDriveIds = new Set(folders.map((f) => f.driveId).filter(Boolean));
+
+  sources.forEach((src, idx) => {
+    const driveId = extractDriveFolderId(src.url);
+    if (!driveId) return;
+    const localId = `gdrive_fld_${driveId}`;
+    if (existingIds.has(localId) || existingDriveIds.has(driveId)) {
+      const existing = folders.find((f) => f.id === localId || f.driveId === driveId);
+      if (existing && src.subject) {
+        existing.subject = src.subject;
+      }
+      if (existing && !existing.driveUrl) {
+        existing.driveUrl = src.url.trim() || `https://drive.google.com/drive/folders/${driveId}`;
+      }
+      return;
+    }
+
+    const subjLabel =
+      src.subject === 'physics'
+        ? 'Физика'
+        : src.subject === 'informatics'
+          ? 'Информатика'
+          : src.subject === 'math'
+            ? 'Математика'
+            : src.subject === 'russian'
+              ? 'Русский язык'
+              : '';
+    const name =
+      src.label?.trim() ||
+      resolvedLabels?.[src.id] ||
+      (subjLabel ? `${subjLabel} · Google Диск` : `Папка Google Диска ${idx + 1}`);
+
+    const guessedSubj = src.subject || guessSubjectFromText(name);
+    existingIds.add(localId);
+    existingDriveIds.add(driveId);
+    folders.push({
+      id: localId,
+      name,
+      parentId: null,
+      subject: guessedSubj,
+      taskNum: extractTaskNumFromName(name),
+      source: 'gdrive',
+      driveId,
+      driveUrl: src.url.trim() || `https://drive.google.com/drive/folders/${driveId}`,
+      createdAt: Date.now() + idx,
+    });
+  });
+
+  return folders;
 }
 
 export function buildDriveAppsScriptCode(sources: DriveFolderSource[]): string {
@@ -552,6 +610,7 @@ function mapRawDrivePayloadToResult(
     });
   });
 
+  ensureConfiguredDriveRoots(foldersOut, sources, resolvedLabels);
   return { folders: foldersOut, materials: materialsOut, resolvedLabels, errors };
 }
 
@@ -659,3 +718,4 @@ export async function syncGoogleDriveViaAppsScript(
   const payload = JSON.parse(text) as RawDrivePayload;
   return mapRawDrivePayloadToResult(payload, sources);
 }
+
