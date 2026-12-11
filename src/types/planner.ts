@@ -13,7 +13,6 @@ export type NavTab =
   | 'calendar'
   | 'review'
   | 'materials'
-  | 'flashcards'
   | 'exams'
   | 'codifier'
   | 'universities'
@@ -60,6 +59,7 @@ export interface Lesson {
   createdAt: number;
   isDemo?: boolean;
   source?: 'local' | 'sheet';
+  sheetStatus?: LessonStatus;
   reviewInterval?: number;
 }
 
@@ -78,6 +78,7 @@ export interface UserProfile {
   focusMinutes: number;
   focusBySubject: Partial<Record<SubjectKey, number>>;
   sheetsCsvUrl?: string;
+  sheetsExamsCsvUrl?: string;
   sheetsAutoSync?: boolean;
   sheetsLastSyncAt?: number;
   driveFolders?: DriveFolderSource[];
@@ -96,6 +97,7 @@ export interface ExamAttempt {
   totalMinutes?: number;
   primary: number;
   secondary: number;
+  source?: 'local' | 'sheet';
 }
 
 export interface ExamSubjectState {
@@ -169,23 +171,6 @@ export interface MaterialItem {
   createdAt: number;
 }
 
-export type FlashcardKind = 'formula' | 'word' | 'rule';
-
-export interface FlashcardItem {
-  id: string;
-  subject: SubjectKey;
-  kind: FlashcardKind;
-  front: string;
-  back: string;
-  frontImage?: string;
-  backImage?: string;
-  wrongOptions?: string[];
-  nextReviewDate: string;
-  intervalDays: number;
-  reviewsCount: number;
-  createdAt: number;
-}
-
 export interface UniversityTarget {
   id: string;
   university: string;
@@ -224,3 +209,5 @@ export interface CodifierTopic {
   status: CodifierStatus;
   custom?: boolean;
 }
+
+
