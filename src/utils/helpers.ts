@@ -1,5 +1,13 @@
-import { QUOTES, SUBJECTS } from '../constants/planner';
-import type { FileType, Lesson, LessonGroupKey, SubjectKey } from '../types/planner';
+import { EXAM_SCHEMA, EXAM_SUBJECTS, QUOTES, SUBJECTS, primaryToSecondary, weightsTotal } from '../constants/planner';
+import type {
+  ExamAttempt,
+  ExamSubjectKey,
+  ExamsData,
+  FileType,
+  Lesson,
+  LessonGroupKey,
+  SubjectKey,
+} from '../types/planner';
 
 export function todayISO(): string {
   const d = new Date();
@@ -345,6 +353,12 @@ export function normalizeGoogleSheetsCsvUrl(rawUrl: string): string {
   if (/output=csv/i.test(trimmed) || /format=csv/i.test(trimmed) || /tqx=out:csv/i.test(trimmed)) {
     return trimmed;
   }
+  // If user pasted /d/e/.../pubhtml -> switch to pub?output=csv (preserving gid if present)
+  if (/docs\.google\.com\/spreadsheets\/d\/e\/[^/]+\/pubhtml/i.test(trimmed)) {
+    const gidMatch = trimmed.match(/[#&?]gid=(\d+)/i);
+    const base = trimmed.replace(/\/pubhtml.*$/i, '/pub');
+    return gidMatch ? `${base}?gid=${gidMatch[1]}&single=true&output=csv` : `${base}?output=csv`;
+  }
   // Convert standard Google Sheets link (/spreadsheets/d/<ID>/edit...) -> gviz CSV endpoint
   const match = trimmed.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/i);
   if (match && match[1] && match[1] !== 'e') {
@@ -353,11 +367,105 @@ export function normalizeGoogleSheetsCsvUrl(rawUrl: string): string {
     const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
     return `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gidParam}`;
   }
-  // If user pasted /d/e/.../pubhtml -> switch to pub?output=csv
-  if (/docs\.google\.com\/spreadsheets\/d\/e\/[^/]+\/pubhtml/i.test(trimmed)) {
-    return trimmed.replace(/\/pubhtml(\?.*)?$/i, '?output=csv');
-  }
   return trimmed;
+}
+
+function buildGoogleSheetsCandidateUrls(normalizedUrl: string): string[] {
+  const candidates: string[] = [normalizedUrl];
+  const stdMatch = normalizedUrl.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)\//i);
+  if (stdMatch && stdMatch[1] && stdMatch[1] !== 'e') {
+    const sheetId = stdMatch[1];
+    const gidMatch = normalizedUrl.match(/[?&]gid=(\d+)/i);
+    const gidQ = gidMatch ? `&gid=${gidMatch[1]}` : '';
+    const gvizUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gidQ}`;
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gidQ}`;
+    if (!candidates.includes(gvizUrl)) candidates.push(gvizUrl);
+    if (!candidates.includes(exportUrl)) candidates.push(exportUrl);
+  }
+  return candidates;
+}
+
+function looksLikeHtmlDocument(text: string): boolean {
+  const head = text.trim().slice(0, 320).toLowerCase();
+  return head.startsWith('<') && (head.includes('<!doctype') || head.includes('<html') || head.includes('<head'));
+}
+
+export async function fetchGoogleSheetsCsv(rawUrl: string): Promise<string> {
+  const url = normalizeGoogleSheetsCsvUrl(rawUrl);
+  if (!url) throw new Error('Укажите ссылку на Google Таблицу');
+
+  const candidates = buildGoogleSheetsCandidateUrls(url);
+  let lastError: Error | null = null;
+
+  for (const candidate of candidates) {
+    const sep = candidate.includes('?') ? '&' : '?';
+    const busted = `${candidate}${sep}_cb=${Date.now()}`;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 11000);
+    try {
+      const res = await fetch(busted, {
+        cache: 'no-store',
+        mode: 'cors',
+        credentials: 'omit',
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (!res.ok) {
+        lastError = new Error(`HTTP ${res.status}`);
+        continue;
+      }
+      const text = await res.text();
+      if (!text.trim()) {
+        lastError = new Error('Таблица вернула пустой ответ');
+        continue;
+      }
+      if (looksLikeHtmlDocument(text)) {
+        lastError = new Error('Получен HTML вместо CSV — откройте доступ по ссылке или опубликуйте лист как CSV.');
+        continue;
+      }
+      return text;
+    } catch (err) {
+      window.clearTimeout(timer);
+      lastError =
+        err instanceof Error && err.name === 'AbortError'
+          ? new Error('Превышено время ожидания ответа от Google Таблиц')
+          : err instanceof Error
+            ? err
+            : new Error('Ошибка сети при загрузке таблицы');
+    }
+  }
+
+  // Fallback via server proxy (available on Node/Express server)
+  for (const candidate of candidates) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 11000);
+    try {
+      const proxyRes = await fetch('/api/sheets-csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: candidate }),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (proxyRes.status === 404 || proxyRes.status === 405) break;
+      const proxyText = await proxyRes.text();
+      if (!proxyRes.ok) {
+        try {
+          const errJson = JSON.parse(proxyText) as { error?: string };
+          if (errJson.error) lastError = new Error(errJson.error);
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      if (looksLikeHtmlDocument(proxyText)) continue;
+      if (proxyText.trim()) return proxyText;
+    } catch {
+      window.clearTimeout(timer);
+    }
+  }
+
+  throw lastError || new Error('Не удалось загрузить таблицу (проверьте «Доступ по ссылке» или CSV)');
 }
 
 export function generateSheetsTemplateCsv(): string {
@@ -367,14 +475,18 @@ export function generateSheetsTemplateCsv(): string {
   const day3 = addDays(today, 3);
   const rows = [
     [
+      'Тип',
       'Дата',
       'Время начала',
       'Длительность (мин)',
       'Статус',
       'Предмет',
-      'Урок',
+      'Название',
       'Платформа',
       'Приоритет',
+      'Первичный балл',
+      'Вторичный балл',
+      'Баллы по заданиям',
       'Ссылка',
       'Подзадачи',
       'Файлы',
@@ -382,6 +494,7 @@ export function generateSheetsTemplateCsv(): string {
       'Заметки',
     ],
     [
+      'Урок',
       today,
       '16:00',
       '45',
@@ -390,6 +503,9 @@ export function generateSheetsTemplateCsv(): string {
       'Параметры (№18): графический метод',
       '100балльный',
       'Высокий',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Повторить окружности | Решить 5 задач',
       'https://fipi.ru/ege',
@@ -397,6 +513,7 @@ export function generateSheetsTemplateCsv(): string {
       'Обратить внимание на ОДЗ',
     ],
     [
+      'Урок',
       today,
       '17:15',
       '50',
@@ -405,6 +522,9 @@ export function generateSheetsTemplateCsv(): string {
       'Электромагнитная индукция (№24)',
       'Вебиум',
       'Высокий',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Правило Ленца | Задачи на контур',
       'https://fipi.ru/ege',
@@ -412,6 +532,7 @@ export function generateSheetsTemplateCsv(): string {
       'Выписать формулы ЭДС',
     ],
     [
+      'Урок',
       tomorrow,
       '15:30',
       '60',
@@ -420,6 +541,9 @@ export function generateSheetsTemplateCsv(): string {
       'Сочинение ЕГЭ (№27): комментарий проблемы',
       'Вебиум',
       'Средний',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Найти 2 примера | Связка и анализ',
       'https://fipi.ru/ege',
@@ -427,6 +551,7 @@ export function generateSheetsTemplateCsv(): string {
       'Проверить речевые клише',
     ],
     [
+      'Урок',
       tomorrow,
       '18:00',
       '50',
@@ -435,6 +560,9 @@ export function generateSheetsTemplateCsv(): string {
       'Задание №27: кластеризация точек',
       'Школково',
       'Средний',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Написать код в Python | Проверить центроиды',
       'https://fipi.ru/ege',
@@ -442,6 +570,7 @@ export function generateSheetsTemplateCsv(): string {
       'Сравнить ответы для A и B',
     ],
     [
+      'Урок',
       dayAfter,
       '16:30',
       '40',
@@ -450,6 +579,9 @@ export function generateSheetsTemplateCsv(): string {
       'Стереометрия №14: метод координат',
       'Школково',
       'Низкий',
+      '',
+      '',
+      '',
       'https://youtube.com/',
       'Угол между плоскостями | Сделать чертёж',
       'https://fipi.ru/ege',
@@ -457,25 +589,86 @@ export function generateSheetsTemplateCsv(): string {
       'Готово к повторению через 3 дня',
     ],
     [
-      day3,
-      '19:00',
-      '35',
-      'План',
+      'Пробник',
+      today,
+      '10:00',
+      '235',
+      'Выполнено',
+      'Профильная математика',
+      'Вариант СтатГрад №1',
+      '',
+      '',
+      '20',
+      '84',
+      '1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 0 0 0',
+      '',
+      '',
+      '',
+      '100%',
+      'Ошибки в №17 и №18, повторить параметры',
+    ],
+    [
+      'Пробник',
+      dayAfter,
+      '10:00',
+      '210',
+      'Выполнено',
       'Русский язык',
-      'Пунктуация в СПП (№19–20)',
-      '100балльный',
-      'Средний',
-      'https://youtube.com/',
-      'Разобрать стык союзов | Решить 10 заданий',
-      'https://fipi.ru/ege',
+      'Вариант ФИПИ №3',
+      '',
+      '',
+      '43',
+      '81',
+      '',
+      '',
+      '',
+      '',
+      '100%',
+      'Сочинение 20/22, повторить №8',
+    ],
+    [
+      'Пробник',
+      day3,
+      '10:00',
+      '235',
+      'План',
+      'Физика',
+      'Пробник Демидовой (вариант 5)',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
       '0%',
-      'Выучить исключения «то, но, так»',
+      'Писать на бланках с таймером КИМ',
     ],
   ];
   const csv = rows
     .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(';'))
     .join('\r\n');
   return '\uFEFF' + csv;
+}
+
+function parseSubjectsListFromCell(subjectRawInput: string): SubjectKey[] {
+  const subjectRaw = subjectRawInput.toLowerCase();
+  const subjectTokens = subjectRaw.split(/[,;/|&\s]+/).filter(Boolean);
+  const subjects: SubjectKey[] = [];
+  SUBJECTS.forEach((s) => {
+    if (
+      subjectRaw.includes(s.label.toLowerCase()) ||
+      subjectTokens.includes(s.short.toLowerCase())
+    ) {
+      subjects.push(s.key);
+    }
+  });
+  if (subjectRaw.includes('матем') && !subjects.includes('math')) subjects.push('math');
+  if (subjectRaw.includes('рус') && !subjects.includes('russian')) subjects.push('russian');
+  if (subjectRaw.includes('физ') && !subjects.includes('physics')) subjects.push('physics');
+  if (subjectRaw.includes('инф') && !subjects.includes('informatics')) subjects.push('informatics');
+  return subjects;
 }
 
 export function mapSheetRows(rows: string[][]): Lesson[] {
@@ -485,11 +678,21 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
   const findCol = (keywords: string[]): number =>
     header.findIndex((h) => keywords.some((kw) => h === kw || h.includes(kw)));
 
-  const titleColHeader = findCol(['урок', 'название', 'тема', 'задание', 'задача', 'title', 'lesson', 'name']);
+  const titleColHeader = findCol([
+    'урок',
+    'название',
+    'тема',
+    'задание',
+    'задача',
+    'title',
+    'lesson',
+    'name',
+  ]);
   const hasHeader = titleColHeader !== -1;
 
   const colIdx = hasHeader
     ? {
+        type: findCol(['тип', 'вид', 'категория', 'type', 'kind']),
         date: findCol(['дата', 'date', 'день']),
         startTime: header.findIndex(
           (h) =>
@@ -509,10 +712,14 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         done: findCol(['выполн', 'прогресс', 'done', 'progress', '%']),
         notes: findCol(['заметк', 'коммент', 'примечан', 'описание', 'note', 'comment']),
         priority: findCol(['приоритет', 'важн', 'priority']),
+        primaryScore: findCol(['первичн']),
+        secondaryScore: findCol(['вторичн', 'тестов']),
+        taskScores: findCol(['баллы по задан', 'по заданиям']),
         id: header.findIndex((h) => h === 'id' || h === 'код' || h === 'ключ'),
       }
     : rows[0].length >= 13
       ? {
+          type: -1,
           date: 0,
           startTime: 1,
           duration: 2,
@@ -526,9 +733,13 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
           files: 10,
           done: 11,
           notes: 12,
+          primaryScore: -1,
+          secondaryScore: -1,
+          taskScores: -1,
           id: -1,
         }
       : {
+          type: -1,
           date: 0,
           startTime: -1,
           status: 1,
@@ -542,6 +753,9 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
           files: 9,
           done: 10,
           notes: 11,
+          primaryScore: -1,
+          secondaryScore: -1,
+          taskScores: -1,
           id: -1,
         };
 
@@ -560,6 +774,20 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         return null;
       }
 
+      const typeStr = getCell(cols, colIdx.type).toLowerCase();
+      if (/пробник|ким|exam|mock/i.test(typeStr)) return null;
+
+      const hasExamScores =
+        Boolean(getCell(cols, colIdx.primaryScore)) ||
+        Boolean(getCell(cols, colIdx.secondaryScore)) ||
+        Boolean(getCell(cols, colIdx.taskScores));
+      const rawLink = getCell(cols, colIdx.link);
+      const rawPlatform = getCell(cols, colIdx.platform);
+      const rawSubtasks = getCell(cols, colIdx.subtasks);
+      if (!typeStr && hasExamScores && !rawLink && !rawPlatform && !rawSubtasks) {
+        return null;
+      }
+
       const title = getCell(cols, colIdx.title);
       if (!title || title.startsWith('#') || /^подсказка:/i.test(title)) return null;
 
@@ -575,23 +803,8 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         ['выполнено', 'готово', 'сделано', 'done', 'complete', '✓', 'да', 'true', '1', '+'].includes(statusStr) ||
         donePct >= 100;
 
-      const subjectRaw = getCell(cols, colIdx.subject).toLowerCase();
-      const subjectTokens = subjectRaw.split(/[,;/|&\s]+/).filter(Boolean);
-      const subjects: SubjectKey[] = [];
-      SUBJECTS.forEach((s) => {
-        if (
-          subjectRaw.includes(s.label.toLowerCase()) ||
-          subjectTokens.includes(s.short.toLowerCase())
-        ) {
-          subjects.push(s.key);
-        }
-      });
-      if (subjectRaw.includes('матем') && !subjects.includes('math')) subjects.push('math');
-      if (subjectRaw.includes('рус') && !subjects.includes('russian')) subjects.push('russian');
-      if (subjectRaw.includes('физ') && !subjects.includes('physics')) subjects.push('physics');
-      if (subjectRaw.includes('инф') && !subjects.includes('informatics')) subjects.push('informatics');
-
-      const subtasks = parseSheetList(getCell(cols, colIdx.subtasks)).map((t) => ({ text: t, done: false }));
+      const subjects = parseSubjectsListFromCell(getCell(cols, colIdx.subject));
+      const subtasks = parseSheetList(rawSubtasks).map((t) => ({ text: t, done: false }));
       const files = parseSheetList(getCell(cols, colIdx.files))
         .filter((f) => isHttpUrl(f))
         .map((f) => ({
@@ -618,18 +831,19 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
       occurrenceCount.set(baseKey, occ);
       const stableId = `sheet-${stableSheetHash(`${baseKey}#${occ}`)}`;
 
-      const rawLink = getCell(cols, colIdx.link);
+      const statusVal = isDone ? ('done' as const) : ('planned' as const);
 
       return {
         id: stableId,
         source: 'sheet',
+        sheetStatus: statusVal,
         title,
         subjects,
         date: dateIso,
         startTime,
-        status: isDone ? 'done' : 'planned',
+        status: statusVal,
         completedAt: isDone ? (dateIso ? `${dateIso}T12:00:00.000Z` : new Date().toISOString()) : undefined,
-        platform: getCell(cols, colIdx.platform),
+        platform: rawPlatform,
         duration: getCell(cols, colIdx.duration).replace(/[^\d]/g, '').trim(),
         link: rawLink && isHttpUrl(rawLink) ? rawLink : '',
         subtasks,
@@ -640,6 +854,250 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
       };
     })
     .filter((x): x is Lesson => x !== null);
+}
+
+export interface MappedSheetExam {
+  subject: ExamSubjectKey;
+  attempt: ExamAttempt;
+}
+
+function parseTaskScoresCell(raw: string, subject: ExamSubjectKey): number[] | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  const weights = EXAM_SCHEMA[subject].taskWeights;
+  const arr = weights.map(() => 0);
+
+  // Supports formats like "№1:1 №2:0 №8:2" or "1:1 | 2:0"
+  const indexedMatches = [...cleaned.matchAll(/(?:№\s*)?(\d{1,2})\s*[:=]\s*(\d{1,2})/g)];
+  if (indexedMatches.length > 0) {
+    indexedMatches.forEach((m) => {
+      const taskNum = parseInt(m[1], 10);
+      const val = parseInt(m[2], 10);
+      if (taskNum >= 1 && taskNum <= weights.length && !isNaN(val)) {
+        arr[taskNum - 1] = Math.max(0, Math.min(weights[taskNum - 1], val));
+      }
+    });
+    return arr;
+  }
+
+  // Fallback: flat sequence of numbers ("1 1 0 1 2 ...")
+  const nums = cleaned
+    .split(/[\s,;:|/]+/)
+    .map((s) => parseInt(s, 10))
+    .filter((n) => !isNaN(n));
+  if (!nums.length) return null;
+  for (let i = 0; i < Math.min(nums.length, weights.length); i++) {
+    arr[i] = Math.max(0, Math.min(weights[i], nums[i]));
+  }
+  return arr;
+}
+
+export function mapSheetExams(
+  rows: string[][],
+  options?: { allowUntypedExamSheet?: boolean }
+): MappedSheetExam[] {
+  if (!rows.length) return [];
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const findCol = (keywords: string[]): number =>
+    header.findIndex((h) => keywords.some((kw) => h === kw || h.includes(kw)));
+
+  const subjectColHeader = findCol(['предмет', 'subject', 'дисциплина']);
+  const primaryColHeader = findCol(['первичн', 'primary']);
+  const secondaryColHeader = findCol(['вторичн', 'тестов', 'secondary', 'балл (100)']);
+  const taskScoresColHeader = findCol(['баллы по задан', 'по заданиям', 'taskscores']);
+  const hasHeader = subjectColHeader !== -1 || primaryColHeader !== -1 || secondaryColHeader !== -1;
+
+  if (!hasHeader && !options?.allowUntypedExamSheet) {
+    return [];
+  }
+
+  const colIdx = hasHeader
+    ? {
+        type: findCol(['тип', 'вид', 'категория', 'type', 'kind']),
+        date: findCol(['дата', 'date', 'день']),
+        duration: findCol(['минут', 'длительн', 'время (мин)', 'duration', 'min']),
+        status: findCol(['статус', 'status', 'состояние']),
+        subject: subjectColHeader,
+        title: findCol(['название', 'вариант', 'урок', 'тема', 'заглав', 'title', 'name']),
+        primary: primaryColHeader,
+        secondary: secondaryColHeader,
+        taskScores: taskScoresColHeader,
+        notes: findCol(['заметк', 'коммент', 'примечан', 'описание', 'note', 'comment']),
+        id: header.findIndex((h) => h === 'id' || h === 'код' || h === 'ключ'),
+      }
+    : {
+        type: -1,
+        date: 1,
+        duration: 2,
+        status: 3,
+        subject: 0,
+        title: -1,
+        primary: 4,
+        secondary: 5,
+        taskScores: 6,
+        notes: 7,
+        id: -1,
+      };
+
+  const getCell = (cols: string[], i: number) => {
+    if (i < 0 || i >= cols.length) return '';
+    const v = (cols[i] || '').trim();
+    return v === '—' || v === '-' ? '' : v;
+  };
+
+  const occurrenceCount = new Map<string, number>();
+  const results: MappedSheetExam[] = [];
+
+  rows.slice(hasHeader ? 1 : 0).forEach((cols) => {
+    const firstNonEmpty = (cols.find((c) => String(c || '').trim() !== '') || '').trim();
+    if (!firstNonEmpty || firstNonEmpty.startsWith('#') || /^подсказка:/i.test(firstNonEmpty)) {
+      return;
+    }
+
+    const typeStr = getCell(cols, colIdx.type).toLowerCase();
+    const isExplicitExam = /пробник|ким|exam|mock/i.test(typeStr);
+    const isExplicitLesson = /урок|lesson/i.test(typeStr);
+    if (isExplicitLesson) return;
+
+    const primaryRaw = getCell(cols, colIdx.primary);
+    const secondaryRaw = getCell(cols, colIdx.secondary);
+    const taskScoresRaw = getCell(cols, colIdx.taskScores);
+    const hasScoreFields = Boolean(primaryRaw || secondaryRaw || taskScoresRaw);
+
+    if (!isExplicitExam && !options?.allowUntypedExamSheet && !hasScoreFields) {
+      return;
+    }
+
+    const subjects = parseSubjectsListFromCell(getCell(cols, colIdx.subject));
+    const subject: ExamSubjectKey = (subjects[0] as ExamSubjectKey) || 'math';
+    if (!EXAM_SCHEMA[subject]) return;
+
+    const dateIso = parseSheetDate(getCell(cols, colIdx.date)) || todayISO();
+    const titleStr = getCell(cols, colIdx.title);
+    const notesStr = getCell(cols, colIdx.notes);
+    const note =
+      titleStr && notesStr && !notesStr.toLowerCase().includes(titleStr.toLowerCase())
+        ? `${titleStr} — ${notesStr}`
+        : titleStr || notesStr || '';
+
+    const parsedTasks = parseTaskScoresCell(taskScoresRaw, subject);
+    const maxPrim = weightsTotal(subject);
+    const primNumMatch = primaryRaw.match(/\d+/);
+    const parsedPrimary = primNumMatch
+      ? Math.max(0, Math.min(maxPrim, parseInt(primNumMatch[0], 10)))
+      : null;
+
+    const secNumMatch = secondaryRaw.match(/\d+/);
+    const parsedSecondary = secNumMatch
+      ? Math.max(0, Math.min(100, parseInt(secNumMatch[0], 10)))
+      : null;
+
+    const taskScores = parsedTasks ?? EXAM_SCHEMA[subject].taskWeights.map(() => 0);
+    const primary = parsedTasks
+      ? taskScores.reduce((s, v) => s + v, 0)
+      : parsedPrimary ?? 0;
+    const secondary =
+      parsedSecondary !== null
+        ? parsedSecondary
+        : primary > 0
+          ? primaryToSecondary(subject, primary)
+          : 0;
+
+    const statusStr = getCell(cols, colIdx.status).toLowerCase();
+    const explicitlyPlanned = /план|запланирован|planned/i.test(statusStr);
+    const explicitlyDone = /выполн|результат|готов|сдел|done/i.test(statusStr);
+    const planned =
+      explicitlyPlanned ||
+      (!explicitlyDone && primary === 0 && secondary === 0 && !parsedTasks);
+
+    const durMatch = getCell(cols, colIdx.duration).match(/\d+/);
+    const totalMinutes = durMatch && parseInt(durMatch[0], 10) > 0 ? parseInt(durMatch[0], 10) : undefined;
+
+    const explicitId = getCell(cols, colIdx.id);
+    const baseKey = explicitId
+      ? `id:${explicitId}`
+      : `${subject}|${dateIso}|${note.toLowerCase()}`;
+    const occ = (occurrenceCount.get(baseKey) || 0) + 1;
+    occurrenceCount.set(baseKey, occ);
+    const id = `sheet-ex-${stableSheetHash(`${baseKey}#${occ}`)}`;
+
+    results.push({
+      subject,
+      attempt: {
+        id,
+        date: dateIso,
+        note,
+        planned,
+        taskScores,
+        totalMinutes,
+        primary: planned ? 0 : primary,
+        secondary: planned ? 0 : secondary,
+        source: 'sheet',
+      },
+    });
+  });
+
+  return results;
+}
+
+export function formatExamAttemptCsvRow(subject: ExamSubjectKey, attempt: ExamAttempt): string {
+  const subjLabel = EXAM_SUBJECTS.find((s) => s.key === subject)?.label || subject;
+  const scoresText = attempt.planned
+    ? ''
+    : attempt.taskScores.map((v, i) => `№${i + 1}:${v}`).join(' ');
+  const cols = [
+    'Пробник',
+    attempt.date || todayISO(),
+    '10:00',
+    attempt.totalMinutes ? String(attempt.totalMinutes) : '',
+    attempt.planned ? 'План' : 'Выполнено',
+    subjLabel,
+    attempt.note || `Пробник (${subjLabel})`,
+    '',
+    '',
+    attempt.planned ? '' : String(attempt.primary),
+    attempt.planned ? '' : String(attempt.secondary),
+    scoresText,
+    '',
+    '',
+    '',
+    attempt.planned ? '0%' : '100%',
+    '',
+  ];
+  return cols.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(';');
+}
+
+export function generateExamsCsv(exams: ExamsData): string {
+  const header = [
+    'Тип',
+    'Дата',
+    'Время начала',
+    'Длительность (мин)',
+    'Статус',
+    'Предмет',
+    'Название',
+    'Платформа',
+    'Приоритет',
+    'Первичный балл',
+    'Вторичный балл',
+    'Баллы по заданиям',
+    'Ссылка',
+    'Подзадачи',
+    'Файлы',
+    'Выполнено',
+    'Заметки',
+  ]
+    .map((cell) => `"${cell}"`)
+    .join(';');
+
+  const lines: string[] = [header];
+  EXAM_SUBJECTS.forEach((s) => {
+    const list = (exams[s.key]?.attempts || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+    list.forEach((a) => {
+      lines.push(formatExamAttemptCsvRow(s.key, a));
+    });
+  });
+  return '\uFEFF' + lines.join('\r\n');
 }
 
 export function formatBytes(bytes?: number): string {
@@ -692,3 +1150,4 @@ export async function compressImageFile(
     img.src = rawUrl;
   });
 }
+
