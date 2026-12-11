@@ -242,7 +242,7 @@ export function UniversitiesView({
       {/* Header & Score Source Calculator */}
       <section
         data-tour="universities-calc"
-        className="winter-top-block rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+        className="winter-top-block rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -255,7 +255,7 @@ export function UniversitiesView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
               {(
                 [
                   { id: 'best', label: 'Лучший пробник' },
@@ -405,7 +405,7 @@ export function UniversitiesView({
       {formOpen && (
         <form
           onSubmit={handleSubmit}
-          className="space-y-4 rounded-xl border border-emerald-200 bg-white p-5 dark:border-emerald-500/30 dark:bg-slate-900"
+          className="space-y-4 rounded-xl border border-emerald-200 bg-white p-3.5 sm:p-5 dark:border-emerald-500/30 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between">
             <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -546,7 +546,7 @@ export function UniversitiesView({
 
       {/* Programs List */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
             <Building2 className="h-4 w-4 text-slate-400" />
             <span>Целевые программы ({universities.length})</span>
@@ -584,7 +584,7 @@ export function UniversitiesView({
               const passesPaid = u.paidScore ? total >= u.paidScore : false;
 
               return (
-                <div key={u.id} className="group px-5 py-4 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                <div key={u.id} className="group px-3.5 py-3.5 transition-colors hover:bg-slate-50/70 sm:px-5 sm:py-4 dark:hover:bg-slate-800/40">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -711,7 +711,7 @@ export function UniversitiesView({
       <section
         ref={gainSectionRef}
         data-tour="universities-gain"
-        className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+        className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between dark:border-slate-800">
           <div>
@@ -732,7 +732,7 @@ export function UniversitiesView({
                 value={selectedGainUniId}
                 onChange={(e) => setSelectedGainUniId(e.target.value)}
                 aria-label="Программа для оценки добора баллов"
-                className="h-8 max-w-[260px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:border-emerald-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
+                className="h-8 max-w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:border-emerald-500 focus:outline-none sm:max-w-[260px] dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
               >
                 <option value="auto">Ближайший недобор (авто)</option>
                 {universities.map((u) => (
@@ -744,7 +744,7 @@ export function UniversitiesView({
               </select>
             )}
 
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
               {(
                 [
                   { id: 'all', label: 'Все' },
