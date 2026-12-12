@@ -429,9 +429,11 @@ export async function fetchGoogleSheetsCsv(rawUrl: string): Promise<string> {
       lastError =
         err instanceof Error && err.name === 'AbortError'
           ? new Error('Превышено время ожидания ответа от Google Таблиц')
-          : err instanceof Error
-            ? err
-            : new Error('Ошибка сети при загрузке таблицы');
+          : err instanceof TypeError
+            ? new Error('Не удалось загрузить таблицу (проверьте интернет или «Доступ по ссылке» / публикацию CSV)')
+            : err instanceof Error
+              ? err
+              : new Error('Ошибка сети при загрузке таблицы');
     }
   }
 
@@ -519,17 +521,17 @@ export function generateSheetsTemplateCsv(): string {
       '50',
       'План',
       'Физика',
-      'Электромагнитная индукция (№24)',
+      'Механика: законы сохранения (№26)',
       'Вебиум',
       'Высокий',
       '',
       '',
       '',
       'https://youtube.com/',
-      'Правило Ленца | Задачи на контур',
+      'Записать закон сохранения импульса | Разобрать 4 задачи',
       'https://fipi.ru/ege',
       '0%',
-      'Выписать формулы ЭДС',
+      'Проверить выбор ИСО',
     ],
     [
       'Урок',
@@ -557,17 +559,17 @@ export function generateSheetsTemplateCsv(): string {
       '50',
       'План',
       'Информатика',
-      'Задание №27: кластеризация точек',
+      'Задание №26: сортировка и жадные алгоритмы',
       'Школково',
       'Средний',
       '',
       '',
       '',
       'https://youtube.com/',
-      'Написать код в Python | Проверить центроиды',
+      'Написать решение на Python | Проверить граничные случаи',
       'https://fipi.ru/ege',
       '0%',
-      'Сравнить ответы для A и B',
+      'Сравнить ответы на демо-файле',
     ],
     [
       'Урок',
@@ -633,7 +635,7 @@ export function generateSheetsTemplateCsv(): string {
       '235',
       'План',
       'Физика',
-      'Пробник Демидовой (вариант 5)',
+      'Вариант Демидовой №5',
       '',
       '',
       '',
@@ -644,6 +646,25 @@ export function generateSheetsTemplateCsv(): string {
       '',
       '0%',
       'Писать на бланках с таймером КИМ',
+    ],
+    [
+      'Пробник',
+      day3,
+      '14:00',
+      '235',
+      'План',
+      'Информатика',
+      'Пробник КЕГЭ №4',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '0%',
+      'Проверить №24, №26 и №27 на Python',
     ],
   ];
   const csv = rows
@@ -804,7 +825,11 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         donePct >= 100;
 
       const subjects = parseSubjectsListFromCell(getCell(cols, colIdx.subject));
-      const subtasks = parseSheetList(rawSubtasks).map((t) => ({ text: t, done: false }));
+      const subtasks = parseSheetList(rawSubtasks).map((t) => {
+        const done = /^[✓√]/u.test(t);
+        const text = t.replace(/^[✓○\-√\s]+/u, '').trim();
+        return { text: text || t, done };
+      });
       const files = parseSheetList(getCell(cols, colIdx.files))
         .filter((f) => isHttpUrl(f))
         .map((f) => ({
@@ -837,6 +862,7 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         id: stableId,
         source: 'sheet',
         sheetStatus: statusVal,
+        sheetRowId: explicitId || undefined,
         title,
         subjects,
         date: dateIso,
@@ -1033,6 +1059,7 @@ export function mapSheetExams(
         primary: planned ? 0 : primary,
         secondary: planned ? 0 : secondary,
         source: 'sheet',
+        sheetRowId: explicitId || undefined,
       },
     });
   });
