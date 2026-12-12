@@ -1,0 +1,703 @@
+import { EXAM_SUBJECTS, SUBJECTS } from '../constants/planner';
+import type {
+  ExamAttempt,
+  ExamAttemptSheetBaseline,
+  ExamSubjectKey,
+  Lesson,
+  LessonSheetBaseline,
+  Priority,
+  SubjectKey,
+} from '../types/planner';
+
+const PRIORITY_LABELS: Record<Priority, string> = {
+  high: 'Высокий',
+  medium: 'Средний',
+  low: 'Низкий',
+};
+
+function serializeSubtasksKey(subtasks: Lesson['subtasks']): string {
+  return (subtasks || []).map((s) => `${s.done ? '1' : '0'}:${s.text}`).join('|');
+}
+
+function serializeFilesKey(files: Lesson['files']): string {
+  return (files || []).map((f) => `${f.name}|${f.url}`).join(';;');
+}
+
+function serializeSubjectsKey(subjects: SubjectKey[]): string {
+  return [...(subjects || [])].sort().join(',');
+}
+
+export function extractLessonBaseline(l: Pick<
+  Lesson,
+  | 'title'
+  | 'date'
+  | 'startTime'
+  | 'duration'
+  | 'status'
+  | 'priority'
+  | 'notes'
+  | 'platform'
+  | 'link'
+  | 'subjects'
+  | 'subtasks'
+  | 'files'
+>): LessonSheetBaseline {
+  return {
+    title: l.title || '',
+    date: l.date || '',
+    startTime: l.startTime || '',
+    duration: String(l.duration ?? '').replace(/[^\d]/g, ''),
+    status: l.status === 'done' ? 'done' : 'planned',
+    priority: l.priority || 'medium',
+    notes: l.notes || '',
+    platform: l.platform || '',
+    link: l.link || '',
+    subjects: [...(l.subjects || [])],
+    subtasksKey: serializeSubtasksKey(l.subtasks),
+    filesKey: serializeFilesKey(l.files),
+  };
+}
+
+export function extractExamBaseline(a: Pick<
+  ExamAttempt,
+  'date' | 'note' | 'planned' | 'primary' | 'secondary' | 'totalMinutes' | 'taskScores'
+>): ExamAttemptSheetBaseline {
+  return {
+    date: a.date || '',
+    note: a.note || '',
+    planned: Boolean(a.planned),
+    primary: Number(a.primary) || 0,
+    secondary: Number(a.secondary) || 0,
+    totalMinutes: a.totalMinutes,
+    taskScoresKey: (a.taskScores || []).join(','),
+  };
+}
+
+/**
+ * 3-way merge between incoming Google Sheet row (`sl`) and existing local lesson (`old`).
+ * Guarantees local edits (e.g. adding startTime/duration in Calendar or Modal) are NEVER
+ * overwritten by stale CSV pulls if the user changed that field locally while the Sheet
+ * still holds the previous baseline value.
+ */
+export function mergeSheetLessonWithLocal(sl: Lesson, old?: Lesson): Lesson {
+  const incomingBaseline = extractLessonBaseline(sl);
+  if (!old) {
+    return {
+      ...sl,
+      sheetBaseline: incomingBaseline,
+    };
+  }
+
+  const base = old.sheetBaseline;
+  const oldBaseline = extractLessonBaseline(old);
+
+  if (!base) {
+    // Legacy synced lesson without a baseline yet: preserve subtasks & status intelligence,
+    // and also keep startTime/duration if local has them while sheet is empty.
+    const mergedSubtasks = sl.subtasks.map((st) => {
+      const prevSt = old.subtasks.find((os) => os.text === st.text);
+      return prevSt ? { ...st, done: prevSt.done || st.done } : st;
+    });
+    let resolvedStatus = sl.status;
+    if (old.sheetStatus !== undefined) {
+      resolvedStatus = sl.status !== old.sheetStatus ? sl.status : old.status;
+    } else {
+      resolvedStatus = sl.status === 'done' ? 'done' : old.status;
+    }
+
+    const keptStartTime = old.startTime && !sl.startTime ? old.startTime : sl.startTime;
+    const keptDuration =
+      oldBaseline.duration && !incomingBaseline.duration ? old.duration : sl.duration;
+
+    return {
+      ...sl,
+      id: old.id,
+      sheetRowId: sl.sheetRowId || old.sheetRowId,
+      startTime: keptStartTime,
+      duration: keptDuration,
+      subtasks: mergedSubtasks,
+      sheetStatus: sl.status,
+      status: resolvedStatus,
+      completedAt:
+        resolvedStatus === 'done'
+          ? old.completedAt || sl.completedAt || new Date().toISOString()
+          : undefined,
+      sheetBaseline: incomingBaseline,
+    };
+  }
+
+  const pick = <T,>(
+    localVal: T,
+    sheetVal: T,
+    baseVal: T,
+    eq: (a: T, b: T) => boolean = (a, b) => a === b
+  ): T => {
+    const localChanged = !eq(localVal, baseVal);
+    const sheetChanged = !eq(sheetVal, baseVal);
+    if (localChanged && !sheetChanged) return localVal;
+    return sheetVal;
+  };
+
+  const title = pick(oldBaseline.title, incomingBaseline.title, base.title);
+  const date = pick(oldBaseline.date, incomingBaseline.date, base.date);
+  const startTime = pick(oldBaseline.startTime, incomingBaseline.startTime, base.startTime);
+  const duration = pick(oldBaseline.duration, incomingBaseline.duration, base.duration);
+  const status = pick(oldBaseline.status, incomingBaseline.status, base.status);
+  const priority = pick(oldBaseline.priority, incomingBaseline.priority, base.priority);
+  const notes = pick(oldBaseline.notes, incomingBaseline.notes, base.notes);
+  const platform = pick(oldBaseline.platform, incomingBaseline.platform, base.platform);
+  const link = pick(oldBaseline.link, incomingBaseline.link, base.link);
+  const subjects = pick(
+    old.subjects,
+    sl.subjects,
+    base.subjects,
+    (a, b) => serializeSubjectsKey(a) === serializeSubjectsKey(b)
+  );
+
+  const localSubtasksChanged = oldBaseline.subtasksKey !== base.subtasksKey;
+  const sheetSubtasksChanged = incomingBaseline.subtasksKey !== base.subtasksKey;
+  const subtasks =
+    localSubtasksChanged && !sheetSubtasksChanged
+      ? old.subtasks
+      : sl.subtasks.map((st) => {
+          const prevSt = old.subtasks.find((os) => os.text === st.text);
+          return prevSt && !sheetSubtasksChanged ? { ...st, done: prevSt.done } : st;
+        });
+
+  const localFilesChanged = oldBaseline.filesKey !== base.filesKey;
+  const sheetFilesChanged = incomingBaseline.filesKey !== base.filesKey;
+  const files = localFilesChanged && !sheetFilesChanged ? old.files : sl.files;
+
+  return {
+    ...sl,
+    id: old.id,
+    source: 'sheet',
+    sheetRowId: sl.sheetRowId || old.sheetRowId,
+    title,
+    date,
+    startTime: startTime || undefined,
+    duration,
+    status,
+    sheetStatus: sl.status,
+    priority,
+    notes,
+    platform,
+    link,
+    subjects,
+    subtasks,
+    files,
+    completedAt:
+      status === 'done'
+        ? old.completedAt || sl.completedAt || new Date().toISOString()
+        : undefined,
+    sheetBaseline: incomingBaseline,
+  };
+}
+
+export function mergeSheetExamWithLocal(
+  incoming: ExamAttempt,
+  old?: ExamAttempt
+): ExamAttempt {
+  const incomingBase = extractExamBaseline(incoming);
+  if (!old) {
+    return {
+      ...incoming,
+      sheetBaseline: incomingBase,
+    };
+  }
+  const base = old.sheetBaseline;
+  if (!base) {
+    return {
+      ...incoming,
+      id: old.id,
+      sheetRowId: incoming.sheetRowId || old.sheetRowId,
+      sheetBaseline: incomingBase,
+    };
+  }
+
+  const oldBase = extractExamBaseline(old);
+  const localChanged =
+    oldBase.date !== base.date ||
+    oldBase.note !== base.note ||
+    oldBase.planned !== base.planned ||
+    oldBase.primary !== base.primary ||
+    oldBase.secondary !== base.secondary ||
+    oldBase.totalMinutes !== base.totalMinutes ||
+    oldBase.taskScoresKey !== base.taskScoresKey;
+
+  const sheetChanged =
+    incomingBase.date !== base.date ||
+    incomingBase.note !== base.note ||
+    incomingBase.planned !== base.planned ||
+    incomingBase.primary !== base.primary ||
+    incomingBase.secondary !== base.secondary ||
+    incomingBase.totalMinutes !== base.totalMinutes ||
+    incomingBase.taskScoresKey !== base.taskScoresKey;
+
+  if (localChanged && !sheetChanged) {
+    return {
+      ...old,
+      sheetRowId: incoming.sheetRowId || old.sheetRowId,
+      sheetBaseline: incomingBase,
+    };
+  }
+
+  return {
+    ...incoming,
+    id: old.id,
+    sheetRowId: incoming.sheetRowId || old.sheetRowId,
+    sheetBaseline: incomingBase,
+  };
+}
+
+export function extractSheetGid(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  const m = rawUrl.match(/[#&?]gid=(\d+)/i);
+  return m ? m[1] : undefined;
+}
+
+export interface SheetSyncOperation {
+  op: 'upsert_lesson' | 'delete_lesson' | 'upsert_exam' | 'delete_exam';
+  syncId: string;
+  matchTitle?: string;
+  matchDate?: string;
+  matchSubject?: string;
+  row?: Record<string, string>;
+}
+
+function formatSubjectsForSheet(subjects: SubjectKey[]): string {
+  return (subjects || [])
+    .map((key) => SUBJECTS.find((s) => s.key === key)?.label || key)
+    .join(', ');
+}
+
+export function buildLessonSyncOp(
+  op: 'upsert_lesson' | 'delete_lesson',
+  lesson: Lesson,
+  matchOverride?: { title?: string; date?: string }
+): SheetSyncOperation {
+  const syncId = lesson.sheetRowId || lesson.id;
+  const matchTitle = matchOverride?.title ?? lesson.sheetBaseline?.title ?? lesson.title;
+  const matchDate = matchOverride?.date ?? lesson.sheetBaseline?.date ?? (lesson.date || '');
+
+  if (op === 'delete_lesson') {
+    return {
+      op: 'delete_lesson',
+      syncId,
+      matchTitle,
+      matchDate,
+    };
+  }
+
+  const totalSub = (lesson.subtasks || []).length;
+  const doneSub = (lesson.subtasks || []).filter((s) => s.done).length;
+  const donePct =
+    lesson.status === 'done'
+      ? '100%'
+      : totalSub > 0
+        ? `${Math.round((doneSub / totalSub) * 100)}%`
+        : '0%';
+
+  const subtasksStr = (lesson.subtasks || [])
+    .map((s) => (s.done ? `✓ ${s.text}` : s.text))
+    .join(' | ');
+  const filesStr = (lesson.files || []).map((f) => f.url).filter(Boolean).join(' | ');
+  const durClean = String(lesson.duration ?? '').replace(/[^\d]/g, '');
+
+  return {
+    op: 'upsert_lesson',
+    syncId,
+    matchTitle,
+    matchDate,
+    row: {
+      type: 'Урок',
+      date: lesson.date || '',
+      startTime: lesson.startTime || '',
+      duration: durClean,
+      status: lesson.status === 'done' ? 'Выполнено' : 'План',
+      subject: formatSubjectsForSheet(lesson.subjects),
+      title: lesson.title || '',
+      platform: lesson.platform || '',
+      priority: PRIORITY_LABELS[lesson.priority || 'medium'],
+      primaryScore: '',
+      secondaryScore: '',
+      taskScores: '',
+      link: lesson.link || '',
+      subtasks: subtasksStr,
+      files: filesStr,
+      done: donePct,
+      notes: lesson.notes || '',
+      id: syncId,
+    },
+  };
+}
+
+export function buildExamSyncOp(
+  op: 'upsert_exam' | 'delete_exam',
+  subject: ExamSubjectKey,
+  attempt: ExamAttempt,
+  matchOverride?: { note?: string; date?: string }
+): SheetSyncOperation {
+  const subjLabel = EXAM_SUBJECTS.find((s) => s.key === subject)?.label || subject;
+  const syncId = attempt.sheetRowId || attempt.id;
+  const matchTitle = matchOverride?.note ?? attempt.sheetBaseline?.note ?? attempt.note;
+  const matchDate = matchOverride?.date ?? attempt.sheetBaseline?.date ?? attempt.date;
+
+  if (op === 'delete_exam') {
+    return {
+      op: 'delete_exam',
+      syncId,
+      matchTitle,
+      matchDate,
+      matchSubject: subjLabel,
+    };
+  }
+
+  const scoresText = attempt.planned
+    ? ''
+    : (attempt.taskScores || []).map((v, i) => `№${i + 1}:${v}`).join(' ');
+
+  return {
+    op: 'upsert_exam',
+    syncId,
+    matchTitle,
+    matchDate,
+    matchSubject: subjLabel,
+    row: {
+      type: 'Пробник',
+      date: attempt.date || '',
+      startTime: '10:00',
+      duration: attempt.totalMinutes ? String(attempt.totalMinutes) : '',
+      status: attempt.planned ? 'План' : 'Выполнено',
+      subject: subjLabel,
+      title: attempt.note || `Пробник (${subjLabel})`,
+      platform: '',
+      priority: '',
+      primaryScore: attempt.planned ? '' : String(attempt.primary),
+      secondaryScore: attempt.planned ? '' : String(attempt.secondary),
+      taskScores: scoresText,
+      link: '',
+      subtasks: '',
+      files: '',
+      done: attempt.planned ? '0%' : '100%',
+      notes: '',
+      id: syncId,
+    },
+  };
+}
+
+export function validateAppsScriptUrl(scriptUrl: string): string {
+  const cleanUrl = scriptUrl.trim();
+  if (!/^https:\/\/script\.google(usercontent)?\.com\//i.test(cleanUrl)) {
+    throw new Error('Укажите ссылку вида https://script.google.com/macros/s/…/exec');
+  }
+  return cleanUrl;
+}
+
+export async function fetchGoogleSheetsRowsViaAppsScript(
+  scriptUrl: string,
+  gid?: string
+): Promise<string[][]> {
+  const cleanUrl = validateAppsScriptUrl(scriptUrl);
+
+  // Prefer server-side proxy when available
+  try {
+    const proxyRes = await fetch('/api/sheets-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'read', scriptUrl: cleanUrl, gid }),
+    });
+    if (proxyRes.status !== 404 && proxyRes.status !== 405) {
+      const text = await proxyRes.text();
+      if (!text.trim().startsWith('<')) {
+        const payload = JSON.parse(text) as { ok?: boolean; rows?: string[][]; error?: string };
+        if (!proxyRes.ok || payload.error) {
+          throw new Error(payload.error || `HTTP ${proxyRes.status}`);
+        }
+        return Array.isArray(payload.rows) ? payload.rows : [];
+      }
+    }
+  } catch (proxyErr) {
+    if (
+      proxyErr instanceof Error &&
+      proxyErr.name !== 'TypeError' &&
+      proxyErr.name !== 'SyntaxError'
+    ) {
+      throw proxyErr;
+    }
+  }
+
+  const sep = cleanUrl.includes('?') ? '&' : '?';
+  const gidQ = gid ? `gid=${encodeURIComponent(gid)}&` : '';
+  const finalUrl = `${cleanUrl}${sep}${gidQ}t=${Date.now()}`;
+  const res = await fetch(finalUrl);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} при чтении таблицы через Apps Script`);
+  }
+  const text = await res.text();
+  if (text.trim().startsWith('<')) {
+    throw new Error(
+      'Скрипт вернул HTML вместо JSON — проверьте, что в развёртывании выбрано «Доступ: Все».'
+    );
+  }
+  const payload = JSON.parse(text) as { ok?: boolean; rows?: string[][]; error?: string };
+  if (payload.error) throw new Error(payload.error);
+  return Array.isArray(payload.rows) ? payload.rows : [];
+}
+
+export async function pushSheetBatchViaAppsScript(
+  scriptUrl: string,
+  gid: string | undefined,
+  operations: SheetSyncOperation[]
+): Promise<{ applied: number }> {
+  if (!operations.length) return { applied: 0 };
+  const cleanUrl = validateAppsScriptUrl(scriptUrl);
+  const bodyPayload = { action: 'sync_batch', gid: gid || '', operations };
+
+  try {
+    const proxyRes = await fetch('/api/sheets-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'write', scriptUrl: cleanUrl, payload: bodyPayload }),
+    });
+    if (proxyRes.status !== 404 && proxyRes.status !== 405) {
+      const text = await proxyRes.text();
+      if (!text.trim().startsWith('<')) {
+        const payload = JSON.parse(text) as { ok?: boolean; applied?: number; error?: string };
+        if (!proxyRes.ok || payload.error) {
+          throw new Error(payload.error || `HTTP ${proxyRes.status}`);
+        }
+        return { applied: payload.applied ?? operations.length };
+      }
+    }
+  } catch (proxyErr) {
+    if (
+      proxyErr instanceof Error &&
+      proxyErr.name !== 'TypeError' &&
+      proxyErr.name !== 'SyntaxError'
+    ) {
+      throw proxyErr;
+    }
+  }
+
+  // Direct POST with text/plain avoids CORS preflight on static hosting (GitHub Pages)
+  const res = await fetch(cleanUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(bodyPayload),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} при записи в Google Таблицу`);
+  }
+  const text = await res.text();
+  if (text.trim().startsWith('<')) {
+    throw new Error(
+      'Apps Script вернул HTML вместо JSON — проверьте права «Кто имеет доступ: Все» в развёртывании.'
+    );
+  }
+  const json = JSON.parse(text) as { ok?: boolean; applied?: number; error?: string };
+  if (json.error) throw new Error(json.error);
+  return { applied: json.applied ?? operations.length };
+}
+
+export function buildSheetsAppsScriptCode(): string {
+  return `const DEFAULT_HEADERS = [
+  'Тип', 'Дата', 'Время начала', 'Длительность (мин)', 'Статус',
+  'Предмет', 'Название', 'Платформа', 'Приоритет',
+  'Первичный балл', 'Вторичный балл', 'Баллы по заданиям',
+  'Ссылка', 'Подзадачи', 'Файлы', 'Выполнено', 'Заметки', 'ID'
+];
+
+const TEXT_COLUMNS = ['date', 'startTime', 'duration', 'primaryScore', 'secondaryScore', 'taskScores', 'id'];
+
+function resolveTargetSheet(ss, gid) {
+  if (gid) {
+    const targetId = Number(gid);
+    const sheets = ss.getSheets();
+    for (var i = 0; i < sheets.length; i++) {
+      if (sheets[i].getSheetId() === targetId) return sheets[i];
+    }
+  }
+  return ss.getSheets()[0];
+}
+
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function findHeaderIndex(headerLower, keywords) {
+  for (var i = 0; i < headerLower.length; i++) {
+    var h = headerLower[i];
+    for (var k = 0; k < keywords.length; k++) {
+      if (h === keywords[k] || h.indexOf(keywords[k]) !== -1) return i;
+    }
+  }
+  return -1;
+}
+
+function buildColumnMap(sheet) {
+  var lastCol = sheet.getLastColumn();
+  if (sheet.getLastRow() === 0 || lastCol === 0) {
+    sheet.getRange(1, 1, 1, DEFAULT_HEADERS.length).setValues([DEFAULT_HEADERS]);
+    lastCol = DEFAULT_HEADERS.length;
+  }
+  var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function(c) {
+    return String(c || '').trim();
+  });
+  var lower = headers.map(function(h) { return h.toLowerCase(); });
+
+  var idIdx = lower.findIndex(function(h) { return h === 'id' || h === 'код' || h === 'ключ'; });
+  if (idIdx === -1) {
+    idIdx = headers.length;
+    sheet.getRange(1, idIdx + 1).setValue('ID');
+    headers.push('ID');
+    lower.push('id');
+  }
+
+  var startTimeIdx = -1;
+  for (var i = 0; i < lower.length; i++) {
+    var h = lower[i];
+    if (h.indexOf('минут') !== -1 || h.indexOf('длительн') !== -1 || h.indexOf('продолжит') !== -1) continue;
+    if (h === 'время начала' || h === 'начало' || h === 'время' || h === 'start' || h === 'time' ||
+        h.indexOf('время начала') !== -1 || h.indexOf('начало') !== -1 || h.indexOf('start') !== -1) {
+      startTimeIdx = i;
+      break;
+    }
+  }
+
+  return {
+    totalCols: headers.length,
+    type: findHeaderIndex(lower, ['тип', 'вид', 'категория', 'type', 'kind']),
+    date: findHeaderIndex(lower, ['дата', 'date', 'день']),
+    startTime: startTimeIdx,
+    duration: findHeaderIndex(lower, ['минут', 'длительн', 'продолжит', 'мин', 'duration', 'min']),
+    status: findHeaderIndex(lower, ['статус', 'status', 'состояние']),
+    subject: findHeaderIndex(lower, ['предмет', 'subject', 'дисциплина']),
+    title: findHeaderIndex(lower, ['урок', 'название', 'тема', 'задание', 'задача', 'title', 'lesson', 'name']),
+    platform: findHeaderIndex(lower, ['платформа', 'школа', 'источник', 'курс', 'platform', 'school']),
+    priority: findHeaderIndex(lower, ['приоритет', 'важн', 'priority']),
+    primaryScore: findHeaderIndex(lower, ['первичн', 'primary']),
+    secondaryScore: findHeaderIndex(lower, ['вторичн', 'тестов', 'secondary']),
+    taskScores: findHeaderIndex(lower, ['баллы по задан', 'по заданиям', 'taskscores']),
+    link: findHeaderIndex(lower, ['ссылка', 'видео', 'url', 'link']),
+    subtasks: findHeaderIndex(lower, ['подзадач', 'чек-лист', 'чеклист', 'пункт', 'subtask']),
+    files: findHeaderIndex(lower, ['файл', 'материал', 'конспект', 'file', 'material']),
+    done: findHeaderIndex(lower, ['выполн', 'прогресс', 'done', 'progress', '%']),
+    notes: findHeaderIndex(lower, ['заметк', 'коммент', 'примечан', 'описание', 'note', 'comment']),
+    id: idIdx
+  };
+}
+
+function norm(s) {
+  return String(s || '').trim().toLowerCase();
+}
+
+function findMatchingRowNumber(sheet, cols, op) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return -1;
+  var values = sheet.getRange(2, 1, lastRow - 1, cols.totalCols).getDisplayValues();
+  var targetId = String(op.syncId || '').trim();
+  var targetTitle = norm(op.matchTitle);
+  var targetDate = norm(op.matchDate);
+  var isExamOp = op.op === 'upsert_exam' || op.op === 'delete_exam';
+
+  // 1. Exact ID match
+  if (cols.id >= 0 && targetId) {
+    for (var i = 0; i < values.length; i++) {
+      if (String(values[i][cols.id] || '').trim() === targetId) {
+        return i + 2;
+      }
+    }
+  }
+
+  // 2. Fallback match by Title + Date (+ Type)
+  if (cols.title >= 0 && targetTitle) {
+    for (var j = 0; j < values.length; j++) {
+      var row = values[j];
+      var rowType = cols.type >= 0 ? norm(row[cols.type]) : '';
+      var rowIsExam = /пробник|ким|exam|mock/.test(rowType);
+      if (rowIsExam !== isExamOp) continue;
+
+      var rowTitle = norm(row[cols.title]);
+      var rowDate = cols.date >= 0 ? norm(row[cols.date]) : '';
+      if (rowTitle === targetTitle && (!targetDate || !rowDate || rowDate === targetDate)) {
+        return j + 2;
+      }
+    }
+  }
+  return -1;
+}
+
+function writeRowData(sheet, cols, rowNum, dataObj) {
+  var existing = rowNum <= sheet.getLastRow()
+    ? sheet.getRange(rowNum, 1, 1, cols.totalCols).getDisplayValues()[0]
+    : new Array(cols.totalCols).fill('');
+
+  var keys = Object.keys(dataObj);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var colIdx = cols[k];
+    if (typeof colIdx === 'number' && colIdx >= 0 && colIdx < cols.totalCols) {
+      var val = dataObj[k] != null ? String(dataObj[k]) : '';
+      existing[colIdx] = val;
+      if (TEXT_COLUMNS.indexOf(k) !== -1) {
+        sheet.getRange(rowNum, colIdx + 1).setNumberFormat('@');
+      }
+    }
+  }
+  sheet.getRange(rowNum, 1, 1, cols.totalCols).setValues([existing]);
+}
+
+function doGet(e) {
+  try {
+    var gid = e && e.parameter ? e.parameter.gid : '';
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = resolveTargetSheet(ss, gid);
+    var rows = sheet.getDataRange().getDisplayValues();
+    return jsonResponse({ ok: true, rows: rows, updatedAt: Date.now() });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+  }
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var body = JSON.parse(raw);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = resolveTargetSheet(ss, body.gid);
+    var cols = buildColumnMap(sheet);
+    var ops = Array.isArray(body.operations) ? body.operations : [];
+    var applied = 0;
+
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i];
+      if (!op || !op.op) continue;
+      var rowNum = findMatchingRowNumber(sheet, cols, op);
+
+      if (op.op === 'delete_lesson' || op.op === 'delete_exam') {
+        if (rowNum >= 2) {
+          sheet.deleteRow(rowNum);
+          applied++;
+        }
+      } else if (op.op === 'upsert_lesson' || op.op === 'upsert_exam') {
+        if (rowNum < 2) {
+          rowNum = Math.max(2, sheet.getLastRow() + 1);
+        }
+        writeRowData(sheet, cols, rowNum, op.row || {});
+        applied++;
+      }
+    }
+
+    return jsonResponse({ ok: true, applied: applied, updatedAt: Date.now() });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}`;
+}
