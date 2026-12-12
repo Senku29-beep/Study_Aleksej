@@ -79,7 +79,11 @@ export function extractExamBaseline(a: Pick<
  * overwritten by stale CSV pulls if the user changed that field locally while the Sheet
  * still holds the previous baseline value.
  */
-export function mergeSheetLessonWithLocal(sl: Lesson, old?: Lesson): Lesson {
+export function mergeSheetLessonWithLocal(
+  sl: Lesson,
+  old?: Lesson,
+  options?: { hasPendingOp?: boolean }
+): Lesson {
   const incomingBaseline = extractLessonBaseline(sl);
   if (!old) {
     return {
@@ -88,12 +92,22 @@ export function mergeSheetLessonWithLocal(sl: Lesson, old?: Lesson): Lesson {
     };
   }
 
+  if (options?.hasPendingOp) {
+    return {
+      ...old,
+      source: 'sheet',
+      sheetRowId: sl.sheetRowId || old.sheetRowId,
+      sheetStatus: sl.status,
+      sheetBaseline: old.sheetBaseline ?? incomingBaseline,
+    };
+  }
+
   const base = old.sheetBaseline;
   const oldBaseline = extractLessonBaseline(old);
 
   if (!base) {
     // Legacy synced lesson without a baseline yet: preserve subtasks & status intelligence,
-    // and also keep startTime/duration if local has them while sheet is empty.
+    // and also keep date/startTime/duration if local has them while sheet is empty.
     const mergedSubtasks = sl.subtasks.map((st) => {
       const prevSt = old.subtasks.find((os) => os.text === st.text);
       return prevSt ? { ...st, done: prevSt.done || st.done } : st;
@@ -105,6 +119,7 @@ export function mergeSheetLessonWithLocal(sl: Lesson, old?: Lesson): Lesson {
       resolvedStatus = sl.status === 'done' ? 'done' : old.status;
     }
 
+    const keptDate = old.date && !sl.date ? old.date : sl.date;
     const keptStartTime = old.startTime && !sl.startTime ? old.startTime : sl.startTime;
     const keptDuration =
       oldBaseline.duration && !incomingBaseline.duration ? old.duration : sl.duration;
@@ -113,6 +128,7 @@ export function mergeSheetLessonWithLocal(sl: Lesson, old?: Lesson): Lesson {
       ...sl,
       id: old.id,
       sheetRowId: sl.sheetRowId || old.sheetRowId,
+      date: keptDate,
       startTime: keptStartTime,
       duration: keptDuration,
       subtasks: mergedSubtasks,
@@ -566,13 +582,27 @@ function buildColumnMap(sheet) {
       break;
     }
   }
+  if (startTimeIdx === -1) {
+    startTimeIdx = headers.length;
+    sheet.getRange(1, startTimeIdx + 1).setValue('Время начала');
+    headers.push('Время начала');
+    lower.push('время начала');
+  }
+
+  var durationIdx = findHeaderIndex(lower, ['минут', 'длительн', 'продолжит', 'мин', 'duration', 'min']);
+  if (durationIdx === -1) {
+    durationIdx = headers.length;
+    sheet.getRange(1, durationIdx + 1).setValue('Длительность (мин)');
+    headers.push('Длительность (мин)');
+    lower.push('длительность (мин)');
+  }
 
   return {
     totalCols: headers.length,
     type: findHeaderIndex(lower, ['тип', 'вид', 'категория', 'type', 'kind']),
     date: findHeaderIndex(lower, ['дата', 'date', 'день']),
     startTime: startTimeIdx,
-    duration: findHeaderIndex(lower, ['минут', 'длительн', 'продолжит', 'мин', 'duration', 'min']),
+    duration: durationIdx,
     status: findHeaderIndex(lower, ['статус', 'status', 'состояние']),
     subject: findHeaderIndex(lower, ['предмет', 'subject', 'дисциплина']),
     title: findHeaderIndex(lower, ['урок', 'название', 'тема', 'задание', 'задача', 'title', 'lesson', 'name']),
@@ -591,7 +621,22 @@ function buildColumnMap(sheet) {
 }
 
 function norm(s) {
-  return String(s || '').trim().toLowerCase();
+  return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normDate(s) {
+  var t = String(s || '').trim();
+  if (!t) return '';
+  var m = t.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (m) {
+    var y = m[3].length === 2 ? '20' + m[3] : m[3];
+    return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  }
+  m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) {
+    return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  }
+  return t.toLowerCase();
 }
 
 function findMatchingRowNumber(sheet, cols, op) {
@@ -600,7 +645,7 @@ function findMatchingRowNumber(sheet, cols, op) {
   var values = sheet.getRange(2, 1, lastRow - 1, cols.totalCols).getDisplayValues();
   var targetId = String(op.syncId || '').trim();
   var targetTitle = norm(op.matchTitle);
-  var targetDate = norm(op.matchDate);
+  var targetDate = normDate(op.matchDate);
   var isExamOp = op.op === 'upsert_exam' || op.op === 'delete_exam';
 
   // 1. Exact ID match
@@ -612,7 +657,7 @@ function findMatchingRowNumber(sheet, cols, op) {
     }
   }
 
-  // 2. Fallback match by Title + Date (+ Type)
+  // 2. Fallback match by Title + normalized Date (+ Type)
   if (cols.title >= 0 && targetTitle) {
     for (var j = 0; j < values.length; j++) {
       var row = values[j];
@@ -621,7 +666,7 @@ function findMatchingRowNumber(sheet, cols, op) {
       if (rowIsExam !== isExamOp) continue;
 
       var rowTitle = norm(row[cols.title]);
-      var rowDate = cols.date >= 0 ? norm(row[cols.date]) : '';
+      var rowDate = cols.date >= 0 ? normDate(row[cols.date]) : '';
       if (rowTitle === targetTitle && (!targetDate || !rowDate || rowDate === targetDate)) {
         return j + 2;
       }
@@ -641,6 +686,9 @@ function writeRowData(sheet, cols, rowNum, dataObj) {
     var colIdx = cols[k];
     if (typeof colIdx === 'number' && colIdx >= 0 && colIdx < cols.totalCols) {
       var val = dataObj[k] != null ? String(dataObj[k]) : '';
+      if (k === 'date' && existing[colIdx] && normDate(existing[colIdx]) === normDate(val)) {
+        continue;
+      }
       existing[colIdx] = val;
       if (TEXT_COLUMNS.indexOf(k) !== -1) {
         sheet.getRange(rowNum, colIdx + 1).setNumberFormat('@');
