@@ -356,6 +356,7 @@ export function CalendarView({
 
   // Displayed days for Week / Day time-grid
   const visibleDays = useMemo(() => {
+    const winOpts = { todayIso: today, nowMin: nowClockMin };
     if (viewMode === 'day') {
       const wdIdx = weekdayIndexFromISO(cursorIso);
       const dayBlocks = blocks
@@ -363,7 +364,7 @@ export function CalendarView({
         .slice()
         .sort((a, b) => a.startTime.localeCompare(b.startTime));
       const dayLessons = lessons.filter((l) => l.date === cursorIso);
-      const freeWindows = computeFreeWindowsForDate(cursorIso, blocks, lessons, 45);
+      const freeWindows = computeFreeWindowsForDate(cursorIso, blocks, lessons, 45, winOpts);
       const layout = layoutDayEvents(cursorIso, blocks, lessons);
       return [
         {
@@ -390,7 +391,7 @@ export function CalendarView({
         .slice()
         .sort((a, b) => a.startTime.localeCompare(b.startTime));
       const dayLessons = lessons.filter((l) => l.date === iso);
-      const freeWindows = computeFreeWindowsForDate(iso, blocks, lessons, 45);
+      const freeWindows = computeFreeWindowsForDate(iso, blocks, lessons, 45, winOpts);
       const layout = layoutDayEvents(iso, blocks, lessons);
       return {
         idx: i,
@@ -404,11 +405,12 @@ export function CalendarView({
         ...layout,
       };
     });
-  }, [viewMode, cursorDate, cursorIso, blocks, lessons]);
+  }, [viewMode, cursorDate, cursorIso, blocks, lessons, today, nowClockMin]);
 
   // Weekly capacity stats
   const weekStats = useMemo(() => {
     const mondayIso = toISO(getMondayDate(cursorDate));
+    const winOpts = { todayIso: today, nowMin: nowClockMin };
     let totalWeeklyFreeMin = 0;
     let totalWeeklyBusyMin = 0;
     let totalBaseFreeMin = 0;
@@ -417,7 +419,7 @@ export function CalendarView({
 
     for (let i = 0; i < 7; i++) {
       const iso = addDays(mondayIso, i);
-      const freeWindows = computeFreeWindowsForDate(iso, blocks, lessons, 45);
+      const freeWindows = computeFreeWindowsForDate(iso, blocks, lessons, 45, winOpts);
       totalWeeklyFreeMin += freeWindows.reduce((acc, w) => acc + w.durationMin, 0);
 
       const blockSlices = getBlockSlicesForWeekday(blocks, i);
@@ -431,7 +433,7 @@ export function CalendarView({
         .reduce((acc, l) => acc + (Number(l.duration) || 40), 0);
       totalWeeklyBusyMin += blocksMin + timedSliceMin + untimedPlannedMin;
 
-      const baseFree = computeFreeWindowsForDate(iso, blocks, [], 45);
+      const baseFree = computeFreeWindowsForDate(iso, blocks, [], 45, { includePast: true });
       totalBaseFreeMin += baseFree.reduce((acc, w) => acc + w.durationMin, 0);
       // Suggested study capacity keeps realistic waking hours (08:00–22:30)
       const daytimeFreeMin = baseFree.reduce((acc, w) => {
@@ -456,10 +458,11 @@ export function CalendarView({
       avgDailyBaseFreeMin,
       suggestedDailyCap,
     };
-  }, [cursorDate, blocks, lessons]);
+  }, [cursorDate, blocks, lessons, today, nowClockMin]);
 
   // Month cells
   const monthCells = useMemo(() => {
+    const winOpts = { todayIso: today, nowMin: nowClockMin };
     const first = new Date(year, month, 1);
     const startWeekday = (first.getDay() + 6) % 7;
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -501,7 +504,7 @@ export function CalendarView({
           isContinuation: false,
         })),
       ];
-      const freeWin = computeFreeWindowsForDate(iso, blocks, lessons, 45);
+      const freeWin = computeFreeWindowsForDate(iso, blocks, lessons, 45, winOpts);
       return {
         items,
         blocksCount: getBlockSlicesForWeekday(blocks, wd).length,
@@ -526,7 +529,7 @@ export function CalendarView({
       cells.push({ day: nextDay++, iso, other: true, ...buildMeta(iso, true) });
     }
     return cells;
-  }, [year, month, lessons, blocks]);
+  }, [year, month, lessons, blocks, today, nowClockMin]);
 
   // Smart window plan
   const smartPlan = useMemo(
@@ -538,10 +541,21 @@ export function CalendarView({
         mistakes,
         dailyCapacityMinutes,
         startDateIso: today,
+        nowMin: nowClockMin,
         subjectFilter: smartSubjectFilter,
         spreadMode,
       }),
-    [blocks, lessons, exams, mistakes, dailyCapacityMinutes, today, smartSubjectFilter, spreadMode]
+    [
+      blocks,
+      lessons,
+      exams,
+      mistakes,
+      dailyCapacityMinutes,
+      today,
+      nowClockMin,
+      smartSubjectFilter,
+      spreadMode,
+    ]
   );
 
   const hasAnyWeakData = EXAM_SUBJECTS.some(
