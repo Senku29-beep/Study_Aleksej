@@ -690,10 +690,13 @@ function findMatchingRowNumber(sheet, cols, op) {
     }
   }
 
-  // 2. Fallback match by Title + normalized Date (+ Type)
+  // 2. Fallback match by Title + normalized Date (+ Type), skipping rows owned by another ID
   if (cols.title >= 0 && targetTitle) {
     for (var j = 0; j < values.length; j++) {
       var row = values[j];
+      var existingRowId = cols.id >= 0 ? String(row[cols.id] || '').trim() : '';
+      if (existingRowId && targetId && existingRowId !== targetId) continue;
+
       var rowType = cols.type >= 0 ? norm(row[cols.type]) : '';
       var rowIsExam = /пробник|ким|exam|mock/.test(rowType);
       if (rowIsExam !== isExamOp) continue;
@@ -703,6 +706,27 @@ function findMatchingRowNumber(sheet, cols, op) {
       if (rowTitle === targetTitle && (!targetDate || !rowDate || rowDate === targetDate)) {
         return j + 2;
       }
+    }
+
+    // 3. If date was changed before ID existed, match a unique ID-less row with the same title
+    var titleOnlyMatch = -1;
+    var titleOnlyCount = 0;
+    for (var k = 0; k < values.length; k++) {
+      var r2 = values[k];
+      var id2 = cols.id >= 0 ? String(r2[cols.id] || '').trim() : '';
+      if (id2) continue;
+
+      var type2 = cols.type >= 0 ? norm(r2[cols.type]) : '';
+      var isExam2 = /пробник|ким|exam|mock/.test(type2);
+      if (isExam2 !== isExamOp) continue;
+
+      if (norm(r2[cols.title]) === targetTitle) {
+        titleOnlyMatch = k + 2;
+        titleOnlyCount++;
+      }
+    }
+    if (titleOnlyCount === 1) {
+      return titleOnlyMatch;
     }
   }
   return -1;
