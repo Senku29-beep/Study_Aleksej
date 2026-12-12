@@ -142,11 +142,36 @@ function normalizeLesson(raw: Partial<Lesson>): Lesson {
   };
 }
 
+function dedupeLessonsById(list: Lesson[]): Lesson[] {
+  const map = new Map<string, Lesson>();
+  for (const item of list) {
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      continue;
+    }
+    const existingScore =
+      (existing.startTime ? 2 : 0) +
+      (existing.duration ? 1 : 0) +
+      (existing.status === 'done' ? 1 : 0) +
+      (existing.notes ? 1 : 0);
+    const nextScore =
+      (item.startTime ? 2 : 0) +
+      (item.duration ? 1 : 0) +
+      (item.status === 'done' ? 1 : 0) +
+      (item.notes ? 1 : 0);
+    if (nextScore > existingScore) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
 function loadInitialLessons(): Lesson[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.LESSONS);
     const parsed: Partial<Lesson>[] = raw ? JSON.parse(raw) : [];
-    const normalized = Array.isArray(parsed) ? parsed.map(normalizeLesson) : [];
+    const normalized = Array.isArray(parsed) ? dedupeLessonsById(parsed.map(normalizeLesson)) : [];
     if (normalized.length === 0 && !localStorage.getItem(STORAGE_KEYS.DEMO)) {
       const t = todayISO();
       const demo: Lesson[] = [
@@ -997,11 +1022,23 @@ export function usePlannerStore() {
   const removeLesson = useCallback(
     (id: string) => {
       const target = lessonsRef.current.find((l) => l.id === id);
+      const remaining = lessonsRef.current.filter((l) => l.id !== id);
+      const isSharedId = (candidate?: string) =>
+        Boolean(
+          candidate &&
+            remaining.some((l) => l.id === candidate || l.sheetRowId === candidate)
+        );
       const trackedIds = target
-        ? [target.id, target.sheetRowId].filter((x): x is string => Boolean(x))
+        ? [target.id, target.sheetRowId].filter(
+            (x): x is string => Boolean(x) && !isSharedId(x)
+          )
         : [id];
 
-      if (target && (target.source === 'sheet' || target.id.startsWith('sheet-'))) {
+      if (
+        trackedIds.length > 0 &&
+        target &&
+        (target.source === 'sheet' || target.id.startsWith('sheet-'))
+      ) {
         setProfile((prev) => ({
           ...prev,
           deletedSheetLessonIds: Array.from(
@@ -1401,8 +1438,15 @@ export function usePlannerStore() {
     (incoming: Lesson[]) => {
       let added: Lesson[] = [];
       setLessons((prev) => {
+        const seenIds = new Set(prev.map((l) => l.id));
         const keys = new Set(prev.map((l) => `${l.title}|${l.date || ''}`.toLowerCase()));
-        added = incoming.filter((l) => !keys.has(`${l.title}|${l.date || ''}`.toLowerCase()));
+        added = incoming.filter((l) => {
+          const k = `${l.title}|${l.date || ''}`.toLowerCase();
+          if (seenIds.has(l.id) || keys.has(k)) return false;
+          seenIds.add(l.id);
+          keys.add(k);
+          return true;
+        });
         return [...prev, ...added];
       });
       if (added.length > 0) {
@@ -1546,29 +1590,68 @@ export function usePlannerStore() {
           );
 
           setLessons((prev) => {
+            const uniquePrev = dedupeLessonsById(prev);
+            const matchedOldByIdx = new Map<number, Lesson>();
             const matchedOldIds = new Set<string>();
-            const mergedSheets = visibleSheetLessons.map((sl) => {
-              const old =
-                (sl.sheetRowId
-                  ? prev.find(
-                      (l) =>
-                        !matchedOldIds.has(l.id) &&
-                        (l.sheetRowId === sl.sheetRowId || l.id === sl.sheetRowId)
-                    )
-                  : undefined) ||
-                prev.find((l) => !matchedOldIds.has(l.id) && l.id === sl.id);
-              if (old) matchedOldIds.add(old.id);
+
+            // Pass 1: exact sheetRowId match
+            visibleSheetLessons.forEach((sl, idx) => {
+              if (!sl.sheetRowId) return;
+              const old = uniquePrev.find(
+                (l) =>
+                  !matchedOldIds.has(l.id) &&
+                  (l.sheetRowId === sl.sheetRowId || l.id === sl.sheetRowId)
+              );
+              if (old) {
+                matchedOldByIdx.set(idx, old);
+                matchedOldIds.add(old.id);
+              }
+            });
+
+            // Pass 2: exact id match, plus fallback by title+date for pushed local lessons when CSV lacks ID column
+            visibleSheetLessons.forEach((sl, idx) => {
+              if (matchedOldByIdx.has(idx)) return;
+              let old = uniquePrev.find((l) => !matchedOldIds.has(l.id) && l.id === sl.id);
+              if (!old && !sl.sheetRowId) {
+                const slTitle = sl.title.trim().toLowerCase();
+                old = uniquePrev.find(
+                  (l) =>
+                    !matchedOldIds.has(l.id) &&
+                    (l.source === 'sheet' || Boolean(l.sheetRowId)) &&
+                    l.title.trim().toLowerCase() === slTitle &&
+                    (l.sheetBaseline?.date ?? l.date ?? '') === (sl.date || '')
+                );
+              }
+              if (old) {
+                matchedOldByIdx.set(idx, old);
+                matchedOldIds.add(old.id);
+              }
+            });
+
+            const locals = uniquePrev.filter(
+              (l) => !l.id.startsWith('sheet-') && !matchedOldIds.has(l.id)
+            );
+            const usedIds = new Set(locals.map((l) => l.id));
+
+            const mergedSheets = visibleSheetLessons.map((sl, idx) => {
+              const old = matchedOldByIdx.get(idx);
               const hasPendingOp = Boolean(
                 (old && (pendingIds.has(old.id) || (old.sheetRowId && pendingIds.has(old.sheetRowId)))) ||
                   pendingIds.has(sl.id) ||
                   (sl.sheetRowId && pendingIds.has(sl.sheetRowId))
               );
-              return mergeSheetLessonWithLocal(sl, old, { hasPendingOp });
+              let merged = mergeSheetLessonWithLocal(sl, old, { hasPendingOp });
+              if (usedIds.has(merged.id)) {
+                let candidate = sl.id;
+                if (usedIds.has(candidate)) {
+                  candidate = `${sl.id}_r${idx}`;
+                }
+                merged = { ...merged, id: candidate };
+              }
+              usedIds.add(merged.id);
+              return merged;
             });
 
-            const locals = prev.filter(
-              (l) => !l.id.startsWith('sheet-') && !matchedOldIds.has(l.id)
-            );
             return [...locals, ...mergedSheets];
           });
         }
@@ -2125,7 +2208,7 @@ export function usePlannerStore() {
   const importFullBackup = useCallback(
     (data: { lessons?: Lesson[]; exams?: ExamsData; profile?: Partial<UserProfile> }) => {
       if (Array.isArray(data.lessons)) {
-        setLessons(data.lessons.map(normalizeLesson));
+        setLessons(dedupeLessonsById(data.lessons.map(normalizeLesson)));
       }
       if (data.exams && typeof data.exams === 'object') {
         setExams(data.exams);
