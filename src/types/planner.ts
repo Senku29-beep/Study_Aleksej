@@ -41,6 +41,21 @@ export interface LessonFile {
   type: FileType;
 }
 
+export interface LessonSheetBaseline {
+  title: string;
+  date: string;
+  startTime: string;
+  duration: string;
+  status: LessonStatus;
+  priority: Priority;
+  notes: string;
+  platform: string;
+  link: string;
+  subjects: SubjectKey[];
+  subtasksKey: string;
+  filesKey: string;
+}
+
 export interface Lesson {
   id: string;
   title: string;
@@ -60,6 +75,8 @@ export interface Lesson {
   isDemo?: boolean;
   source?: 'local' | 'sheet';
   sheetStatus?: LessonStatus;
+  sheetRowId?: string;
+  sheetBaseline?: LessonSheetBaseline;
   reviewInterval?: number;
 }
 
@@ -79,12 +96,25 @@ export interface UserProfile {
   focusBySubject: Partial<Record<SubjectKey, number>>;
   sheetsCsvUrl?: string;
   sheetsExamsCsvUrl?: string;
+  sheetsAppsScriptUrl?: string;
   sheetsAutoSync?: boolean;
   sheetsLastSyncAt?: number;
+  deletedSheetLessonIds?: string[];
+  deletedSheetExamIds?: string[];
   driveFolders?: DriveFolderSource[];
   driveAppsScriptUrl?: string;
   driveLastSyncAt?: number;
   created: number;
+}
+
+export interface ExamAttemptSheetBaseline {
+  date: string;
+  note: string;
+  planned: boolean;
+  primary: number;
+  secondary: number;
+  totalMinutes?: number;
+  taskScoresKey: string;
 }
 
 export interface ExamAttempt {
@@ -98,6 +128,8 @@ export interface ExamAttempt {
   primary: number;
   secondary: number;
   source?: 'local' | 'sheet';
+  sheetRowId?: string;
+  sheetBaseline?: ExamAttemptSheetBaseline;
 }
 
 export interface ExamSubjectState {
