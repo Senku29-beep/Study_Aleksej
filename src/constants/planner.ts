@@ -1,5 +1,6 @@
 import type {
   CodifierTopic,
+  DriveFolderSource,
   ExamSubjectKey,
   LessonGroupKey,
   Priority,
@@ -9,11 +10,11 @@ import type {
 } from '../types/planner';
 
 export const STORAGE_KEYS = {
-  LESSONS: 'lessons_v5',
-  PROFILE: 'profile_v2',
+  LESSONS: 'lessons_v1',
+  PROFILE: 'profile_v1',
   THEME: 'theme_v1',
   WINTER: 'winter_theme_v1',
-  DEMO: 'demo_shown_v3',
+  DEMO: 'demo_shown_v1',
   FOCUS: 'focus_v1',
   SOUND: 'sound_v1',
   EXAMS: 'exams_v1',
@@ -26,29 +27,13 @@ export const STORAGE_KEYS = {
   CODIFIER_LEGACY: 'codifier_v1',
   QUOTE_HIDDEN: 'quote_hidden',
   LAST_CONFETTI: 'last_confetti',
+  PENDING_SHEET_OPS: 'pending_sheet_ops_v1',
 } as const;
 
 export const DEFAULT_SHEETS_CSV_URL =
   'https://docs.google.com/spreadsheets/d/e/2PACX-1vRStEOz0yo1xWxR9byLXjv7RO4ypdXJ5ZSgX3CeMdyjF-1kUNRZoOIH_JRGJnBo6Q/pub?output=csv';
 
-export const DEFAULT_DRIVE_FOLDERS = [
-  {
-    id: 'drv_init_1',
-    url: 'https://drive.google.com/drive/folders/1F3qYESWPLtcZ-85Q6MNRmqVxNlrtIRrI?usp=sharing',
-  },
-  {
-    id: 'drv_init_2',
-    url: 'https://drive.google.com/drive/folders/1EeF9bs91tH2ku03TdRHgDKcOkBH80wZQ?usp=sharing',
-  },
-  {
-    id: 'drv_init_3',
-    url: 'https://drive.google.com/drive/folders/1EkgLuVrA_7dyOujo6YQYp43LwLysAhT8?usp=sharing',
-  },
-  {
-    id: 'drv_init_4',
-    url: 'https://drive.google.com/drive/folders/1F4RlPspkusAtk4UoAlqUM_p6nOdkIDR_?usp=sharing',
-  },
-];
+export const DEFAULT_DRIVE_FOLDERS: DriveFolderSource[] = [];
 
 export const DEFAULT_PROFILE: UserProfile = {
   totalDone: 0,
@@ -166,21 +151,23 @@ export const EXAM_SCHEMA: Record<
     ],
   },
   physics: {
+    // ЕГЭ 2027 ФИПИ: 26 заданий; Ч1 (№1–20) = 28 б., Ч2 (№21–26) = 17 б., итого 45 б.
     taskWeights: [1, 1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 3, 2, 2, 3, 3, 4],
     primaryToSecondary: [
-      [1, 5], [2, 9], [3, 14], [4, 18], [5, 23], [6, 27], [7, 32], [8, 36], [9, 39], [10, 41],
-      [11, 43], [12, 44], [13, 46], [14, 48], [15, 49], [16, 51], [17, 53], [18, 54], [19, 56], [20, 58],
-      [21, 59], [22, 61], [23, 62], [24, 64], [25, 65], [26, 67], [27, 68], [28, 70], [29, 71], [30, 73],
-      [31, 74], [32, 76], [33, 77], [34, 79], [35, 80], [36, 82], [37, 84], [38, 86], [39, 88], [40, 90],
-      [41, 92], [42, 94], [43, 96], [44, 98], [45, 100],
+      [0, 0], [1, 5], [2, 9], [3, 14], [4, 18], [5, 23], [6, 27], [7, 32], [8, 36], [9, 39],
+      [10, 41], [11, 43], [12, 44], [13, 46], [14, 48], [15, 49], [16, 51], [17, 53], [18, 54], [19, 56],
+      [20, 58], [21, 59], [22, 61], [23, 62], [24, 64], [25, 65], [26, 67], [27, 68], [28, 70], [29, 71],
+      [30, 73], [31, 74], [32, 76], [33, 77], [34, 79], [35, 80], [36, 82], [37, 84], [38, 86], [39, 88],
+      [40, 90], [41, 92], [42, 94], [43, 96], [44, 98], [45, 100],
     ],
   },
   informatics: {
+    // ЕГЭ 2027 ФИПИ: 27 заданий; №1–25 по 1 б., №26–27 по 2 б., итого 29 б.
     taskWeights: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2],
     primaryToSecondary: [
-      [1, 7], [2, 14], [3, 20], [4, 27], [5, 34], [6, 40], [7, 43], [8, 46], [9, 48], [10, 51],
-      [11, 54], [12, 56], [13, 59], [14, 62], [15, 64], [16, 67], [17, 70], [18, 72], [19, 75], [20, 78],
-      [21, 80], [22, 83], [23, 85], [24, 88], [25, 90], [26, 93], [27, 95], [28, 98], [29, 100],
+      [0, 0], [1, 7], [2, 14], [3, 20], [4, 27], [5, 34], [6, 40], [7, 43], [8, 46], [9, 48],
+      [10, 51], [11, 54], [12, 56], [13, 59], [14, 62], [15, 64], [16, 67], [17, 70], [18, 72], [19, 75],
+      [20, 78], [21, 80], [22, 83], [23, 85], [24, 88], [25, 90], [26, 93], [27, 95], [28, 98], [29, 100],
     ],
   },
 };
@@ -191,6 +178,10 @@ export const EXAM_DURATION_MINUTES: Record<ExamSubjectKey, number> = {
   physics: 235, // 3 ч 55 мин
   informatics: 235, // 3 ч 55 мин
 };
+
+const INFORMATICS_TASK_MINUTES = [
+  3, 3, 3, 2, 4, 4, 5, 4, 6, 3, 3, 6, 3, 3, 3, 5, 14, 8, 6, 8, 11, 7, 8, 18, 20, 35, 40,
+];
 
 export function recommendedTaskMinutes(subject: ExamSubjectKey, idx: number): number {
   const num = idx + 1;
@@ -205,19 +196,20 @@ export function recommendedTaskMinutes(subject: ExamSubjectKey, idx: number): nu
     if (num === 14 || num === 17) return 25;
     return 40; // 18, 19
   }
-  if (subject === 'physics') {
-    if (num <= 20) {
-      const w = EXAM_SCHEMA.physics.taskWeights[idx] ?? 1;
-      return w >= 2 ? 5 : 3;
-    }
-    if (num <= 23) return 20;
-    if (num <= 25) return 25;
-    return 40; // 26
+  if (subject === 'informatics') {
+    return INFORMATICS_TASK_MINUTES[idx] ?? 5;
   }
-  // informatics
-  if (num <= 18) return 4;
-  if (num <= 25) return 8;
-  return 45; // 26, 27
+  // physics (26 tasks, 235 min total)
+  if (num <= 20) {
+    const w = EXAM_SCHEMA.physics.taskWeights[idx] ?? 1;
+    return w === 2 ? 7 : 5;
+  }
+  if (num === 21) return 18;
+  if (num === 22) return 13;
+  if (num === 23) return 15;
+  if (num === 24) return 22;
+  if (num === 25) return 23;
+  return 30; // 26
 }
 
 export function weightsTotal(k: ExamSubjectKey): number {
@@ -247,7 +239,7 @@ export function primaryToSecondary(k: ExamSubjectKey, p: number): number {
 export const EGE_DATES: { key: ExamSubjectKey; subject: string; shortDate: string; timestamp: number; color: string }[] = [
   { key: 'russian', subject: 'Русский язык', shortDate: '4 июня', timestamp: new Date(2027, 5, 4, 10, 0).getTime(), color: '#e11d48' },
   { key: 'math', subject: 'Профильная математика', shortDate: '7 июня', timestamp: new Date(2027, 5, 7, 10, 0).getTime(), color: '#d97706' },
-  { key: 'physics', subject: 'Физика', shortDate: '10 июня', timestamp: new Date(2027, 5, 10, 10, 0).getTime(), color: '#7c3aed' },
+  { key: 'physics', subject: 'Физика', shortDate: '11 июня', timestamp: new Date(2027, 5, 11, 10, 0).getTime(), color: '#7c3aed' },
   { key: 'informatics', subject: 'Информатика', shortDate: '18 июня', timestamp: new Date(2027, 5, 18, 10, 0).getTime(), color: '#4f46e5' },
 ];
 
@@ -264,37 +256,39 @@ export const QUOTES = [
 
 export const DEFAULT_UNIVERSITIES: UniversityTarget[] = [
   {
-    id: 'uni_itmo_pi',
-    university: 'ИТМО',
-    program: 'Программная инженерия',
-    city: 'Санкт-Петербург',
-    subjects: ['math', 'informatics', 'russian'],
-    passingScore: 294,
-    paidScore: 256,
+    id: 'uni_mipt_pmf',
+    university: 'МФТИ',
+    program: 'Прикладная математика и физика',
+    city: 'Долгопрудный / Москва',
+    subjects: ['math', 'physics', 'russian'],
+    passingScore: 289,
+    paidScore: 255,
     budgetPlaces: 120,
-    note: 'Учитывает ИД до +10 баллов',
+    note: 'Профильная математика + Физика + Русский',
     createdAt: 1,
   },
   {
-    id: 'uni_bmstu_iu',
-    university: 'МГТУ им. Н. Э. Баумана',
-    program: 'Информатика и вычислительная техника',
+    id: 'uni_hse_pmi',
+    university: 'НИУ ВШЭ',
+    program: 'Прикладная математика и информатика',
     city: 'Москва',
     subjects: ['math', 'informatics', 'russian'],
-    passingScore: 274,
-    paidScore: 220,
-    budgetPlaces: 185,
+    passingScore: 295,
+    paidScore: 260,
+    budgetPlaces: 140,
+    note: 'Профильная математика + Информатика + Русский',
     createdAt: 2,
   },
   {
-    id: 'uni_mephi_pmf',
-    university: 'НИЯУ МИФИ',
-    program: 'Прикладная математика и физика',
-    city: 'Москва',
-    subjects: ['math', 'physics', 'russian'],
-    passingScore: 271,
-    paidScore: 215,
-    budgetPlaces: 75,
+    id: 'uni_itmo_se',
+    university: 'Университет ИТМО',
+    program: 'Программная инженерия',
+    city: 'Санкт-Петербург',
+    subjects: ['math', 'informatics', 'russian'],
+    passingScore: 282,
+    paidScore: 235,
+    budgetPlaces: 110,
+    note: 'Учитывает ИД до +10 баллов',
     createdAt: 3,
   },
 ];
@@ -359,61 +353,61 @@ export const EXAM_TASK_SPECS: Record<ExamSubjectKey, ExamTaskSpec[]> = {
     { taskNum: 19, title: 'Числа и их свойства', codes: '1.1, 1.2, 3.7', level: 'В', maxPoints: 4 },
   ],
   physics: [
-    { taskNum: 1, title: 'Кинематика: равномерное и равноускоренное движение', codes: '1.1.5–1.1.6', level: 'Б', maxPoints: 1 },
-    { taskNum: 2, title: 'Динамика: законы Ньютона, Гука, трения, тяготения', codes: '1.2.4, 1.2.6–1.2.8', level: 'Б', maxPoints: 1 },
-    { taskNum: 3, title: 'Законы сохранения импульса и механической энергии', codes: '1.4.1–1.4.8', level: 'Б', maxPoints: 1 },
-    { taskNum: 4, title: 'Статика, закон Архимеда, колебания и волны', codes: '1.3, 1.5', level: 'Б', maxPoints: 1 },
-    { taskNum: 5, title: 'Анализ физических процессов в механике (выбор)', codes: '1', level: 'П', maxPoints: 2 },
-    { taskNum: 6, title: 'Изменение величин и соответствие в механике', codes: '1', level: 'Б', maxPoints: 2 },
-    { taskNum: 7, title: 'МКТ: идеальный газ, уравнение Менделеева — Клапейрона', codes: '2.1.8–2.1.12', level: 'Б', maxPoints: 1 },
-    { taskNum: 8, title: 'Термодинамика: 1-й закон, теплота, работа, КПД', codes: '2.2.4–2.2.10', level: 'Б', maxPoints: 1 },
-    { taskNum: 9, title: 'Анализ процессов в МКТ и термодинамике (выбор)', codes: '2', level: 'П', maxPoints: 2 },
-    { taskNum: 10, title: 'Изменение величин и соответствие в МКТ и термодинамике', codes: '2', level: 'Б', maxPoints: 2 },
-    { taskNum: 11, title: 'Электростатика и законы постоянного тока', codes: '3.1–3.2', level: 'Б', maxPoints: 1 },
-    { taskNum: 12, title: 'Магнетизм и электромагнитная индукция', codes: '3.3–3.4', level: 'Б', maxPoints: 1 },
-    { taskNum: 13, title: 'Колебательный контур, геометрическая оптика, линзы', codes: '3.5.1, 3.6.2–3.6.7', level: 'Б', maxPoints: 1 },
-    { taskNum: 14, title: 'Анализ процессов в электродинамике (выбор)', codes: '3', level: 'П', maxPoints: 2 },
-    { taskNum: 15, title: 'Изменение величин и соответствие в электродинамике', codes: '3', level: 'Б', maxPoints: 2 },
-    { taskNum: 16, title: 'Квантовая, атомная и ядерная физика', codes: '4.2–4.3', level: 'Б', maxPoints: 1 },
-    { taskNum: 17, title: 'Изменение величин и соответствие в квантовой физике', codes: '4', level: 'Б', maxPoints: 2 },
-    { taskNum: 18, title: 'Анализ утверждений по всем разделам физики', codes: '1–4', level: 'Б', maxPoints: 2 },
-    { taskNum: 19, title: 'Погрешности прямых измерений (приборы)', codes: 'Методология', level: 'Б', maxPoints: 1 },
-    { taskNum: 20, title: 'Планирование эксперимента и отбор оборудования', codes: 'Методология', level: 'Б', maxPoints: 1 },
-    { taskNum: 21, title: 'Качественная задача по электродинамике (2027)', codes: '3', level: 'П', maxPoints: 3 },
-    { taskNum: 22, title: 'Расчётная задача по механике', codes: '1', level: 'П', maxPoints: 2 },
-    { taskNum: 23, title: 'Расчётная задача по МКТ и термодинамике (2027)', codes: '2', level: 'П', maxPoints: 2 },
-    { taskNum: 24, title: 'Сложная расчётная задача по МКТ / термодинамике', codes: '2', level: 'В', maxPoints: 3 },
-    { taskNum: 25, title: 'Сложная расчётная задача по электродинамике', codes: '3', level: 'В', maxPoints: 3 },
-    { taskNum: 26, title: 'Сложная задача по механике с обоснованием модели', codes: '1.1–1.4', level: 'В', maxPoints: 4 },
+    { taskNum: 1, title: 'Кинематика: равномерное и равноускоренное движение, графики', codes: '1.1.5, 1.1.6', level: 'Б', maxPoints: 1 },
+    { taskNum: 2, title: 'Динамика: законы Ньютона и силы в механике', codes: '1.2.4, 1.2.6–1.2.8', level: 'Б', maxPoints: 1 },
+    { taskNum: 3, title: 'Законы сохранения в механике (импульс, работа, энергия)', codes: '1.4.1, 1.4.3–1.4.8', level: 'Б', maxPoints: 1 },
+    { taskNum: 4, title: 'Статика, гидростатика и механические колебания и волны', codes: '1.3.1–1.3.6, 1.5.2–1.5.5', level: 'Б', maxPoints: 1 },
+    { taskNum: 5, title: 'Механика: анализ физических процессов (множественный выбор)', codes: '1.1–1.5', level: 'П', maxPoints: 2 },
+    { taskNum: 6, title: 'Механика: изменение физических величин (соответствие)', codes: '1.1–1.5', level: 'Б', maxPoints: 2 },
+    { taskNum: 7, title: 'Молекулярная физика и уравнение состояния идеального газа', codes: '2.1.8–2.1.12', level: 'Б', maxPoints: 1 },
+    { taskNum: 8, title: 'Термодинамика: первый закон и КПД тепловых двигателей', codes: '2.2.4–2.2.10', level: 'Б', maxPoints: 1 },
+    { taskNum: 9, title: 'МКТ и термодинамика: анализ процессов (множественный выбор)', codes: '2.1–2.2', level: 'П', maxPoints: 2 },
+    { taskNum: 10, title: 'МКТ и термодинамика: изменение величин (соответствие)', codes: '2.1–2.2', level: 'Б', maxPoints: 2 },
+    { taskNum: 11, title: 'Электростатика и законы постоянного тока', codes: '3.1.2, 3.2.1–3.2.9', level: 'Б', maxPoints: 1 },
+    { taskNum: 12, title: 'Магнитное поле и электромагнитная индукция', codes: '3.3.3–3.4.7', level: 'Б', maxPoints: 1 },
+    { taskNum: 13, title: 'Электромагнитные колебания и геометрическая/волновая оптика', codes: '3.5.1, 3.6.2–3.6.7', level: 'Б', maxPoints: 1 },
+    { taskNum: 14, title: 'Электродинамика: анализ явлений (множественный выбор)', codes: '3.1–3.6', level: 'П', maxPoints: 2 },
+    { taskNum: 15, title: 'Электродинамика: изменение величин и графики (соответствие)', codes: '3.1–3.6', level: 'Б', maxPoints: 2 },
+    { taskNum: 16, title: 'Физика атома и атомного ядра, радиоактивный распад', codes: '4.2.1, 4.3.1–4.3.4', level: 'Б', maxPoints: 1 },
+    { taskNum: 17, title: 'Квантовая физика: фотоэффект, уровни энергии и ядерные реакции', codes: '4.1–4.3', level: 'Б', maxPoints: 2 },
+    { taskNum: 18, title: 'Физический смысл законов и явлений (множественный выбор)', codes: '1–4', level: 'Б', maxPoints: 2 },
+    { taskNum: 19, title: 'Погрешности прямых измерений по показаниям приборов', codes: '1–3', level: 'Б', maxPoints: 1 },
+    { taskNum: 20, title: 'Планирование эксперимента и подбор оборудования', codes: '1–4', level: 'Б', maxPoints: 1 },
+    { taskNum: 21, title: 'Качественная задача с развёрнутым объяснением (электродинамика)', codes: '3.1–3.6', level: 'П', maxPoints: 3 },
+    { taskNum: 22, title: 'Расчётная задача повышенного уровня (механика)', codes: '1.1–1.5', level: 'П', maxPoints: 2 },
+    { taskNum: 23, title: 'Расчётная задача повышенного уровня (МКТ и термодинамика)', codes: '2.1–2.2', level: 'П', maxPoints: 2 },
+    { taskNum: 24, title: 'Расчётная задача высокого уровня (МКТ и термодинамика)', codes: '2.1–2.2', level: 'В', maxPoints: 3 },
+    { taskNum: 25, title: 'Расчётная задача высокого уровня (электродинамика)', codes: '3.1–3.6', level: 'В', maxPoints: 3 },
+    { taskNum: 26, title: 'Задача высокого уровня (механика) с обоснованием применимости законов', codes: '1.1–1.4', level: 'В', maxPoints: 4 },
   ],
   informatics: [
-    { taskNum: 1, title: 'Информационные модели: графы и таблицы', codes: '2.10', level: 'Б', maxPoints: 1 },
-    { taskNum: 2, title: 'Алгебра логики и таблицы истинности', codes: '2.7', level: 'Б', maxPoints: 1 },
-    { taskNum: 3, title: 'Поиск в реляционных базах данных (ПО)', codes: '4.5', level: 'Б', maxPoints: 1 },
-    { taskNum: 4, title: 'Кодирование и декодирование, условие Фано', codes: '2.1', level: 'Б', maxPoints: 1 },
-    { taskNum: 5, title: 'Исполнение и анализ простых алгоритмов', codes: '3.3', level: 'Б', maxPoints: 1 },
-    { taskNum: 6, title: 'Исполнитель (Черепаха и др.) и циклы', codes: '3.3', level: 'Б', maxPoints: 1 },
-    { taskNum: 7, title: 'Объём памяти графики и звука', codes: '2.6', level: 'Б', maxPoints: 1 },
-    { taskNum: 8, title: 'Комбинаторика и подсчёт слов/кодов', codes: '2.2', level: 'Б', maxPoints: 1 },
-    { taskNum: 9, title: 'Обработка чисел в электронных таблицах (ПО)', codes: '4.2', level: 'Б', maxPoints: 1 },
-    { taskNum: 10, title: 'Поиск в текстовом процессоре (ПО)', codes: '4.6', level: 'Б', maxPoints: 1 },
-    { taskNum: 11, title: 'Информационный объём сообщений и паролей', codes: '2.2', level: 'П', maxPoints: 1 },
-    { taskNum: 12, title: 'Исполнитель с фиксированным набором команд', codes: '3.3', level: 'П', maxPoints: 1 },
-    { taskNum: 13, title: 'IP-адресация и маска подсети', codes: '1.2', level: 'П', maxPoints: 1 },
-    { taskNum: 14, title: 'Позиционные системы счисления', codes: '2.3', level: 'П', maxPoints: 1 },
-    { taskNum: 15, title: 'Законы математической логики', codes: '2.7', level: 'П', maxPoints: 1 },
-    { taskNum: 16, title: 'Рекуррентные выражения (ПО)', codes: '3.7', level: 'П', maxPoints: 1 },
-    { taskNum: 17, title: 'Обработка числовых последовательностей (ПО)', codes: '3.10', level: 'П', maxPoints: 1 },
-    { taskNum: 18, title: 'Динамическое программирование в таблицах (ПО)', codes: '4.2, 4.5', level: 'П', maxPoints: 1 },
-    { taskNum: 19, title: 'Теория игр — 1-й ход', codes: '2.15', level: 'Б', maxPoints: 1 },
-    { taskNum: 20, title: 'Теория игр — выигрышная стратегия', codes: '2.15', level: 'П', maxPoints: 1 },
-    { taskNum: 21, title: 'Теория игр — дерево игры и стратегия', codes: '2.15', level: 'В', maxPoints: 1 },
-    { taskNum: 22, title: 'Многопроцессорные системы и параллельные вычисления (ПО)', codes: '1.1', level: 'П', maxPoints: 1 },
-    { taskNum: 23, title: 'Динамический подсчёт программ исполнителя', codes: '3.3', level: 'П', maxPoints: 1 },
-    { taskNum: 24, title: 'Обработка символьных строк (ПО)', codes: '3.9', level: 'В', maxPoints: 1 },
-    { taskNum: 25, title: 'Обработка целых чисел, делители, маски (ПО)', codes: '3.4', level: 'В', maxPoints: 1 },
-    { taskNum: 26, title: 'Сортировка и жадные алгоритмы (ПО)', codes: '3.10', level: 'В', maxPoints: 2 },
-    { taskNum: 27, title: 'Анализ данных / кластеризация, 1 файл (2027, ПО)', codes: '4.1', level: 'В', maxPoints: 2 },
+    { taskNum: 1, title: 'Анализ информационных моделей (графы и весовые матрицы)', codes: '2.10', level: 'Б', maxPoints: 1 },
+    { taskNum: 2, title: 'Таблицы истинности и логические выражения', codes: '2.7', level: 'Б', maxPoints: 1 },
+    { taskNum: 3, title: 'Поиск и фильтрация в реляционных базах данных', codes: '4.5', level: 'Б', maxPoints: 1 },
+    { taskNum: 4, title: 'Кодирование и декодирование информации (условие Фано)', codes: '2.1', level: 'Б', maxPoints: 1 },
+    { taskNum: 5, title: 'Анализ и выполнение алгоритмов для формальных исполнителей', codes: '3.3', level: 'Б', maxPoints: 1 },
+    { taskNum: 6, title: 'Определение результатов работы алгоритмов (Черепаха и др.)', codes: '3.3', level: 'Б', maxPoints: 1 },
+    { taskNum: 7, title: 'Кодирование графической и звуковой информации', codes: '2.6', level: 'Б', maxPoints: 1 },
+    { taskNum: 8, title: 'Комбинаторика: подсчёт количества кодовых слов и чисел', codes: '2.2', level: 'Б', maxPoints: 1 },
+    { taskNum: 9, title: 'Обработка числовой информации в электронных таблицах', codes: '4.2', level: 'Б', maxPoints: 1 },
+    { taskNum: 10, title: 'Поиск информации в текстовом документе', codes: '4.6', level: 'Б', maxPoints: 1 },
+    { taskNum: 11, title: 'Вычисление объёма памяти для идентификаторов и паролей', codes: '2.2', level: 'П', maxPoints: 1 },
+    { taskNum: 12, title: 'Выполнение алгоритмов для исполнителя (Редактор / Машина Тьюринга)', codes: '3.3', level: 'П', maxPoints: 1 },
+    { taskNum: 13, title: 'Компьютерные сети: IP-адреса, маски подсети и адресация', codes: '1.2', level: 'П', maxPoints: 1 },
+    { taskNum: 14, title: 'Позиционные системы счисления и арифметические выражения', codes: '2.3', level: 'П', maxPoints: 1 },
+    { taskNum: 15, title: 'Истинность логических выражений с делителями и поразрядной конъюнкцией', codes: '2.7', level: 'П', maxPoints: 1 },
+    { taskNum: 16, title: 'Вычисление значений рекурсивных функций', codes: '3.7', level: 'П', maxPoints: 1 },
+    { taskNum: 17, title: 'Обработка числовых последовательностей из файла (пары/тройки)', codes: '3.10', level: 'П', maxPoints: 1 },
+    { taskNum: 18, title: 'Динамическое программирование в электронных таблицах (Робот)', codes: '4.5', level: 'П', maxPoints: 1 },
+    { taskNum: 19, title: 'Теория игр: выигрышная стратегия (1-й ход)', codes: '2.15', level: 'Б', maxPoints: 1 },
+    { taskNum: 20, title: 'Теория игр: выигрышная стратегия (2-й ход)', codes: '2.15', level: 'П', maxPoints: 1 },
+    { taskNum: 21, title: 'Теория игр: полный анализ выигрышных стратегий', codes: '2.15', level: 'В', maxPoints: 1 },
+    { taskNum: 22, title: 'Параллельные процессы и диаграмма выполнения задач', codes: '1.1', level: 'П', maxPoints: 1 },
+    { taskNum: 23, title: 'Динамическое программирование: подсчёт числа программ', codes: '3.3', level: 'П', maxPoints: 1 },
+    { taskNum: 24, title: 'Обработка символьных строк из файла', codes: '3.9', level: 'В', maxPoints: 1 },
+    { taskNum: 25, title: 'Обработка целых чисел: делители и маски чисел', codes: '3.4', level: 'В', maxPoints: 1 },
+    { taskNum: 26, title: 'Сортировка и жадные алгоритмы для данных из файла', codes: '3.10', level: 'В', maxPoints: 2 },
+    { taskNum: 27, title: 'Анализ больших данных и кластеризация (файлы А и Б)', codes: '4.1', level: 'В', maxPoints: 2 },
   ],
 };
 
@@ -458,36 +452,37 @@ export const DEFAULT_CODIFIER_TOPICS: CodifierTopic[] = [
   { id: 'cod_math_27_14', subject: 'math', section: '7. Геометрия', code: '7.5', title: 'Векторы и координаты на плоскости и в пространстве', egeTaskNums: '№2, 14', level: 'Б', status: 'not_started' },
 
   // Физика (Кодификатор ФИПИ ЕГЭ 2027)
-  { id: 'cod_phys_27_1', subject: 'physics', section: '1. Механика', code: '1.1', title: 'Кинематика: равномерное, равноускоренное и криволинейное движение', egeTaskNums: '№1, 5–6, 26', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_2', subject: 'physics', section: '1. Механика', code: '1.2', title: 'Динамика: законы Ньютона, упругость, трение, всемирное тяготение', egeTaskNums: '№2, 5–6, 22, 26', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_3', subject: 'physics', section: '1. Механика', code: '1.3', title: 'Статика, моменты сил, давление и закон Архимеда', egeTaskNums: '№4–6, 22', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_4', subject: 'physics', section: '1. Механика', code: '1.4', title: 'Законы сохранения импульса и механической энергии', egeTaskNums: '№3, 5–6, 22, 26', level: 'П', status: 'not_started' },
-  { id: 'cod_phys_27_5', subject: 'physics', section: '1. Механика', code: '1.5', title: 'Механические колебания и волны, математический и пружинный маятники', egeTaskNums: '№4–6', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_6', subject: 'physics', section: '2. Молекулярная физика и термодинамика', code: '2.1', title: 'МКТ идеального газа, изопроцессы, влажность и насыщенный пар', egeTaskNums: '№7, 9–10, 23–24', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_7', subject: 'physics', section: '2. Молекулярная физика и термодинамика', code: '2.2', title: 'Первый закон термодинамики, тепловой баланс, тепловые машины и КПД', egeTaskNums: '№8–10, 23–24', level: 'П', status: 'not_started' },
-  { id: 'cod_phys_27_8', subject: 'physics', section: '3. Электродинамика', code: '3.1', title: 'Электростатика: закон Кулона, напряжённость, потенциал, конденсаторы', egeTaskNums: '№11, 14–15, 21, 25', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_9', subject: 'physics', section: '3. Электродинамика', code: '3.2', title: 'Законы постоянного тока: Ома, Джоуля — Ленца, мощность, цепи', egeTaskNums: '№11, 14–15, 21, 25', level: 'П', status: 'not_started' },
-  { id: 'cod_phys_27_10', subject: 'physics', section: '3. Электродинамика', code: '3.3–3.4', title: 'Магнитное поле (Ампер, Лоренц) и электромагнитная индукция, самоиндукция', egeTaskNums: '№12, 14–15, 21, 25', level: 'П', status: 'not_started' },
-  { id: 'cod_phys_27_11', subject: 'physics', section: '3. Электродинамика', code: '3.5', title: 'Электромагнитные колебания (контур Томсона) и волны', egeTaskNums: '№13–15, 21', level: 'П', status: 'not_started' },
-  { id: 'cod_phys_27_12', subject: 'physics', section: '3. Электродинамика', code: '3.6', title: 'Геометрическая и волновая оптика (линзы, преломление, интерференция)', egeTaskNums: '№13–15, 21', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_13', subject: 'physics', section: '4. Квантовая физика и методология', code: '4.1–4.3', title: 'Фотоэффект, постулаты Бора, спектры, ядерные реакции и период полураспада', egeTaskNums: '№16–17', level: 'Б', status: 'not_started' },
-  { id: 'cod_phys_27_14', subject: 'physics', section: '4. Квантовая физика и методология', code: '1–4', title: 'Методы научного познания: погрешности измерений и планирование опыта', egeTaskNums: '№18–20', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_1', subject: 'physics', section: '1. Механика', code: '1.1', title: 'Кинематика: равномерное и равноускоренное движение, свободное падение, движение по окружности', egeTaskNums: '№1, 5–6, 22, 26', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_2', subject: 'physics', section: '1. Механика', code: '1.2', title: 'Динамика: инерциальные системы отсчёта, законы Ньютона, силы тяжести, упругости и трения', egeTaskNums: '№2, 5–6, 22, 26', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_3', subject: 'physics', section: '1. Механика', code: '1.3', title: 'Статика и гидростатика: момент силы, равновесие тел, давление, закон Архимеда', egeTaskNums: '№4, 5–6, 22, 26', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_4', subject: 'physics', section: '1. Механика', code: '1.4', title: 'Законы сохранения в механике: импульс, механическая работа, мощность, кинетическая и потенциальная энергия', egeTaskNums: '№3, 5–6, 22, 26', level: 'П', status: 'not_started' },
+  { id: 'cod_phys_27_5', subject: 'physics', section: '1. Механика', code: '1.5', title: 'Механические колебания и волны: маятники, период, частота, резонанс и звук', egeTaskNums: '№4–6, 18', level: 'Б', status: 'not_started' },
+
+  { id: 'cod_phys_27_6', subject: 'physics', section: '2. Молекулярная физика и термодинамика', code: '2.1', title: 'МКТ: основное уравнение, идеальный газ, изопроцессы, насыщенный пар и влажность воздуха', egeTaskNums: '№7, 9–10, 23–24', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_7', subject: 'physics', section: '2. Молекулярная физика и термодинамика', code: '2.2', title: 'Термодинамика: внутренняя энергия, работа газа, первый закон, теплоёмкость и цикл Карно', egeTaskNums: '№8–10, 23–24', level: 'П', status: 'not_started' },
+
+  { id: 'cod_phys_27_8', subject: 'physics', section: '3. Электродинамика', code: '3.1', title: 'Электрическое поле: закон Кулона, напряжённость, потенциал, конденсаторы и энергия поля', egeTaskNums: '№11, 14–15, 21, 25', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_9', subject: 'physics', section: '3. Электродинамика', code: '3.2', title: 'Законы постоянного тока: закон Ома для полной цепи, соединение проводников, работа и мощность', egeTaskNums: '№11, 14–15, 21, 25', level: 'П', status: 'not_started' },
+  { id: 'cod_phys_27_10', subject: 'physics', section: '3. Электродинамика', code: '3.3', title: 'Магнитное поле: индукция, сила Ампера и сила Лоренца', egeTaskNums: '№12, 14–15, 21, 25', level: 'П', status: 'not_started' },
+  { id: 'cod_phys_27_11', subject: 'physics', section: '3. Электродинамика', code: '3.4', title: 'Электромагнитная индукция: закон Фарадея, правило Ленца, самоиндукция и энергия магнитного поля', egeTaskNums: '№12, 14–15, 21, 25', level: 'В', status: 'not_started' },
+  { id: 'cod_phys_27_12', subject: 'physics', section: '3. Электродинамика', code: '3.5', title: 'Электромагнитные колебания и волны: колебательный контур, формула Томсона и шкала волн', egeTaskNums: '№13–15, 21, 25', level: 'П', status: 'not_started' },
+  { id: 'cod_phys_27_13', subject: 'physics', section: '3. Электродинамика', code: '3.6', title: 'Оптика: отражение и преломление света, тонкие линзы, интерференция и дифракция', egeTaskNums: '№13–15, 21, 25', level: 'П', status: 'not_started' },
+
+  { id: 'cod_phys_27_14', subject: 'physics', section: '4. Квантовая физика', code: '4.1', title: 'Корпускулярно-волновой дуализм: фотоны, фотоэффект, уравнение Эйнштейна и импульс фотона', egeTaskNums: '№17–18', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_15', subject: 'physics', section: '4. Квантовая физика', code: '4.2', title: 'Физика атома: планетарная модель, постулаты Бора, линейчатые спектры излучения и поглощения', egeTaskNums: '№16–18', level: 'Б', status: 'not_started' },
+  { id: 'cod_phys_27_16', subject: 'physics', section: '4. Квантовая физика', code: '4.3', title: 'Физика атомного ядра: радиоактивный распад, период полураспада, дефект массы и ядерные реакции', egeTaskNums: '№16–18', level: 'Б', status: 'not_started' },
 
   // Информатика (Кодификатор ФИПИ ЕГЭ 2027)
-  { id: 'cod_inf_27_1', subject: 'informatics', section: '1. Цифровая грамотность и сети', code: '1.1–1.2', title: 'Многопроцессорные системы и IP-адресация (маски подсетей)', egeTaskNums: '№13, 22', level: 'П', status: 'not_started' },
-  { id: 'cod_inf_27_2', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.1', title: 'Кодирование и декодирование данных, условие Фано', egeTaskNums: '№4', level: 'Б', status: 'not_started' },
-  { id: 'cod_inf_27_3', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.2, 2.6', title: 'Комбинаторика, информационный объём графики, звука и паролей', egeTaskNums: '№7, 8, 11', level: 'Б', status: 'not_started' },
-  { id: 'cod_inf_27_4', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.3', title: 'Позиционные системы счисления и арифметика в них', egeTaskNums: '№14', level: 'П', status: 'not_started' },
-  { id: 'cod_inf_27_5', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.7', title: 'Алгебра логики, таблицы истинности и логические уравнения', egeTaskNums: '№2, 15', level: 'П', status: 'not_started' },
-  { id: 'cod_inf_27_6', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.10', title: 'Информационные модели: графы и весовые матрицы', egeTaskNums: '№1', level: 'Б', status: 'not_started' },
-  { id: 'cod_inf_27_7', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.15', title: 'Теория игр: выигрышные стратегии и деревья игр', egeTaskNums: '№19–21', level: 'В', status: 'not_started' },
-  { id: 'cod_inf_27_8', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.3', title: 'Исполнители (Черепаха, Редактор) и динамический подсчёт программ', egeTaskNums: '№5, 6, 12, 23', level: 'П', status: 'not_started' },
-  { id: 'cod_inf_27_9', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.4', title: 'Обработка целых чисел, поиск делителей и масок чисел', egeTaskNums: '№25', level: 'В', status: 'not_started' },
-  { id: 'cod_inf_27_10', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.7', title: 'Рекурсивные алгоритмы и мемоизация', egeTaskNums: '№16', level: 'П', status: 'not_started' },
-  { id: 'cod_inf_27_11', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.9', title: 'Обработка символьных строк и регулярные подпоследовательности', egeTaskNums: '№24', level: 'В', status: 'not_started' },
-  { id: 'cod_inf_27_12', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.10', title: 'Обработка последовательностей, сортировка и жадные алгоритмы', egeTaskNums: '№17, 26', level: 'В', status: 'not_started' },
-  { id: 'cod_inf_27_13', subject: 'informatics', section: '4. Информационные технологии', code: '4.1', title: 'Анализ данных и кластеризация точек (1 файл, 2027)', egeTaskNums: '№27', level: 'В', status: 'not_started' },
-  { id: 'cod_inf_27_14', subject: 'informatics', section: '4. Информационные технологии', code: '4.2, 4.5–4.6', title: 'Электронные таблицы, базы данных и поиск в текстовом процессоре', egeTaskNums: '№3, 9, 10, 18', level: 'Б', status: 'not_started' },
+  { id: 'cod_inf_27_1', subject: 'informatics', section: '1. Цифровая грамотность', code: '1.1–1.2', title: 'Параллельные процессы, диаграммы и адресация в компьютерных сетях (IPv4, маска подсети)', egeTaskNums: '№13, 22', level: 'П', status: 'not_started' },
+  { id: 'cod_inf_27_2', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.1–2.2', title: 'Кодирование информации, условие Фано и комбинаторика (подсчёт числа слов и паролей)', egeTaskNums: '№4, 8, 11', level: 'Б', status: 'not_started' },
+  { id: 'cod_inf_27_3', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.3, 2.6', title: 'Позиционные системы счисления, кодирование графических и звуковых данных', egeTaskNums: '№7, 14', level: 'Б', status: 'not_started' },
+  { id: 'cod_inf_27_4', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.7', title: 'Алгебра логики: таблицы истинности, логические законы, делимость и поразрядная конъюнкция', egeTaskNums: '№2, 15', level: 'П', status: 'not_started' },
+  { id: 'cod_inf_27_5', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.10', title: 'Информационное моделирование: графы, матрицы смежности и весовые таблицы', egeTaskNums: '№1', level: 'Б', status: 'not_started' },
+  { id: 'cod_inf_27_6', subject: 'informatics', section: '2. Теоретические основы информатики', code: '2.15', title: 'Теория игр: деревья решений и выигрышные стратегии в играх с камнями', egeTaskNums: '№19–21', level: 'П', status: 'not_started' },
+  { id: 'cod_inf_27_7', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.3', title: 'Формальные исполнители, циклы и подсчёт числа программ динамическим программированием', egeTaskNums: '№5–6, 12, 23', level: 'П', status: 'not_started' },
+  { id: 'cod_inf_27_8', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.4, 3.7', title: 'Рекурсивные функции, теория чисел, поиск делителей и масок целых чисел', egeTaskNums: '№16, 25', level: 'П', status: 'not_started' },
+  { id: 'cod_inf_27_9', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.9', title: 'Обработка символьных и строковых данных из текстового файла', egeTaskNums: '№24', level: 'В', status: 'not_started' },
+  { id: 'cod_inf_27_10', subject: 'informatics', section: '3. Алгоритмы и программирование', code: '3.10', title: 'Обработка массивов из файла: пары/тройки, сортировка и жадные алгоритмы', egeTaskNums: '№17, 26', level: 'В', status: 'not_started' },
+  { id: 'cod_inf_27_11', subject: 'informatics', section: '4. Информационные технологии', code: '4.1', title: 'Анализ данных и кластеризация точек (файлы А и Б)', egeTaskNums: '№27', level: 'В', status: 'not_started' },
+  { id: 'cod_inf_27_12', subject: 'informatics', section: '4. Информационные технологии', code: '4.2, 4.5–4.6', title: 'Электронные таблицы, реляционные базы данных и поиск в текстовых документах', egeTaskNums: '№3, 9–10, 18', level: 'Б', status: 'not_started' },
 ];
-
-
