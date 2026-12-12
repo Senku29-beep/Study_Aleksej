@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, Download, FileSpreadsheet, Globe, LogOut, RefreshCw, Snowflake, Trash2, Upload, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  Globe,
+  LogOut,
+  RefreshCw,
+  Snowflake,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { DEFAULT_DRIVE_FOLDERS, DEFAULT_SHEETS_CSV_URL } from '../constants/planner';
 import type { ExamsData, Lesson, UserProfile } from '../types/planner';
 import { downloadLessonsTemplateExcel, importPlannerDataFromExcel } from '../utils/excel';
@@ -9,6 +24,7 @@ import {
   todayISO,
   type MappedSheetExam,
 } from '../utils/helpers';
+import { buildSheetsAppsScriptCode } from '../utils/sheetsSync';
 
 interface SettingsModalProps {
   open: boolean;
@@ -16,6 +32,7 @@ interface SettingsModalProps {
   exams: ExamsData;
   profile: UserProfile;
   isSyncing: boolean;
+  pendingSheetOpsCount?: number;
   sheetsSyncError?: string | null;
   isDriveSyncing: boolean;
   driveSyncError?: string | null;
@@ -25,7 +42,8 @@ interface SettingsModalProps {
   onClose: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onToggleWinter: () => void;
-  onSyncSheets: (urlOverride?: string, examsUrlOverride?: string) => void;
+  onSyncSheets: (urlOverride?: string, examsUrlOverride?: string, scriptUrlOverride?: string) => void;
+  onPushAllToSheets?: (scriptUrlOverride?: string, csvUrlOverride?: string) => void;
   onConnectGoogleDrive: () => void;
   onDisconnectGoogleDrive: () => void;
   onSyncDriveFolders: () => void;
@@ -47,6 +65,7 @@ export function SettingsModal({
   exams,
   profile,
   isSyncing,
+  pendingSheetOpsCount = 0,
   sheetsSyncError,
   isDriveSyncing,
   driveSyncError,
@@ -57,6 +76,7 @@ export function SettingsModal({
   onUpdateProfile,
   onToggleWinter,
   onSyncSheets,
+  onPushAllToSheets,
   onConnectGoogleDrive,
   onDisconnectGoogleDrive,
   onSyncDriveFolders,
@@ -69,6 +89,8 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [sheetsUrl, setSheetsUrl] = useState(profile.sheetsCsvUrl ?? DEFAULT_SHEETS_CSV_URL);
   const [sheetsExamsUrl, setSheetsExamsUrl] = useState(profile.sheetsExamsCsvUrl ?? '');
+  const [sheetsScriptUrl, setSheetsScriptUrl] = useState(profile.sheetsAppsScriptUrl ?? '');
+  const [scriptGuideOpen, setScriptGuideOpen] = useState(false);
   const [autoSync, setAutoSync] = useState(profile.sheetsAutoSync !== false);
   const [dailyGoal, setDailyGoal] = useState(String(profile.dailyGoal || 3));
   const [capacity, setCapacity] = useState(String(profile.dailyCapacityMinutes || 180));
@@ -78,6 +100,7 @@ export function SettingsModal({
     if (open) {
       setSheetsUrl(profile.sheetsCsvUrl ?? DEFAULT_SHEETS_CSV_URL);
       setSheetsExamsUrl(profile.sheetsExamsCsvUrl ?? '');
+      setSheetsScriptUrl(profile.sheetsAppsScriptUrl ?? '');
       setAutoSync(profile.sheetsAutoSync !== false);
       setDailyGoal(String(profile.dailyGoal || 3));
       setCapacity(String(profile.dailyCapacityMinutes || 180));
@@ -87,6 +110,7 @@ export function SettingsModal({
     open,
     profile.sheetsCsvUrl,
     profile.sheetsExamsCsvUrl,
+    profile.sheetsAppsScriptUrl,
     profile.sheetsAutoSync,
     profile.dailyGoal,
     profile.dailyCapacityMinutes,
@@ -109,17 +133,29 @@ export function SettingsModal({
     const cap = Math.max(30, Math.min(720, parseInt(capacity, 10) || 180));
     const cleanedUrl = sheetsUrl.trim();
     const cleanedExamsUrl = sheetsExamsUrl.trim();
+    const cleanedScriptUrl = sheetsScriptUrl.trim();
     onUpdateProfile({
       sheetsCsvUrl: cleanedUrl,
       sheetsExamsCsvUrl: cleanedExamsUrl,
+      sheetsAppsScriptUrl: cleanedScriptUrl,
       sheetsAutoSync: autoSync,
       dailyGoal: goal,
       dailyCapacityMinutes: cap,
     });
-    if (cleanedUrl || cleanedExamsUrl) {
-      onSyncSheets(cleanedUrl, cleanedExamsUrl);
+    if (cleanedUrl || cleanedExamsUrl || cleanedScriptUrl) {
+      onSyncSheets(cleanedUrl, cleanedExamsUrl, cleanedScriptUrl);
     } else {
       onShowToast('Настройки сохранены', { type: 'success' });
+    }
+  };
+
+  const handleCopySheetsScript = async () => {
+    const code = buildSheetsAppsScriptCode();
+    try {
+      await navigator.clipboard.writeText(code);
+      onShowToast('Код Apps Script скопирован в буфер обмена', { type: 'success' });
+    } catch {
+      onShowToast('Не удалось автоматически скопировать — попробуйте ещё раз', { type: 'warning' });
     }
   };
 
@@ -353,7 +389,9 @@ export function SettingsModal({
               <button
                 type="button"
                 disabled={isSyncing}
-                onClick={() => onSyncSheets(sheetsUrl.trim(), sheetsExamsUrl.trim())}
+                onClick={() =>
+                  onSyncSheets(sheetsUrl.trim(), sheetsExamsUrl.trim(), sheetsScriptUrl.trim())
+                }
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
@@ -377,6 +415,117 @@ export function SettingsModal({
               </button>
             </div>
 
+            {/* Two-way Google Sheets sync (Apps Script) */}
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3.5 dark:border-emerald-500/25 dark:bg-emerald-500/5">
+              <button
+                type="button"
+                onClick={() => setScriptGuideOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      Двусторонняя запись в Google Таблицу (Apps Script)
+                    </span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        sheetsScriptUrl.trim()
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {sheetsScriptUrl.trim() ? 'Запись активна' : 'Только чтение CSV'}
+                    </span>
+                    {pendingSheetOpsCount > 0 && (
+                      <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        В очереди: {pendingSheetOpsCount}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Чтобы время начала, длительность, переносы, статусы, новые уроки и пробники с сайта сразу сохранялись обратно в Google Таблицу.
+                  </p>
+                </div>
+                {scriptGuideOpen ? (
+                  <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                )}
+              </button>
+
+              {(scriptGuideOpen || Boolean(sheetsScriptUrl.trim())) && (
+                <div className="mt-3 space-y-2.5 border-t border-emerald-200/70 pt-3 dark:border-emerald-500/20">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      URL веб-приложения Apps Script для вашей таблицы
+                    </label>
+                    <input
+                      type="url"
+                      value={sheetsScriptUrl}
+                      onChange={(e) => setSheetsScriptUrl(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/…/exec"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySheetsScript()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Скопировать код для таблицы</span>
+                    </button>
+
+                    {onPushAllToSheets && (
+                      <button
+                        type="button"
+                        disabled={isSyncing || !sheetsScriptUrl.trim()}
+                        onClick={() => {
+                          onUpdateProfile({
+                            sheetsCsvUrl: sheetsUrl.trim(),
+                            sheetsExamsCsvUrl: sheetsExamsUrl.trim(),
+                            sheetsAppsScriptUrl: sheetsScriptUrl.trim(),
+                            sheetsAutoSync: autoSync,
+                          });
+                          onPushAllToSheets(sheetsScriptUrl.trim(), sheetsUrl.trim());
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <span>Выгрузить всё в таблицу</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {scriptGuideOpen && (
+                    <ol className="list-inside list-decimal space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                      <li>
+                        Откройте вашу Google Таблицу → меню{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          Расширения → Apps Script
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Удалите весь шаблонный код, вставьте скопированный код и нажмите сохранить (Ctrl+S).
+                      </li>
+                      <li>
+                        Нажмите{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          Начать развёртывание → Новое развёртывание → Веб-приложение
+                        </strong>
+                        , в пункте «Кто имеет доступ» выберите{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">Все</strong> и вставьте
+                        полученную ссылку выше, затем нажмите «Сохранить и применить».
+                      </li>
+                    </ol>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
               <div className="font-semibold text-slate-800 dark:text-slate-200">
                 Как подключить единую таблицу уроков и пробников:
@@ -389,7 +538,7 @@ export function SettingsModal({
               <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-900">
                 <div>
                   <span className="font-semibold text-slate-700 dark:text-slate-200">Колонки единого шаблона:</span>{' '}
-                  Тип · Дата · Время начала · Длительность (мин) · Статус · Предмет · Название · Платформа · Приоритет · Первичный балл · Вторичный балл · Баллы по заданиям · Ссылка · Подзадачи · Файлы · Выполнено · Заметки
+                  Тип · Дата · Время начала · Длительность (мин) · Статус · Предмет · Название · Платформа · Приоритет · Первичный балл · Вторичный балл · Баллы по заданиям · Ссылка · Подзадачи · Файлы · Выполнено · Заметки · ID
                 </div>
                 <div className="mt-1 text-slate-500 dark:text-slate-400">
                   Для пробника: Тип = Пробник, Первичный/Вторичный балл (можно заполнить только один), Баллы по заданиям: «1:1, 2:0, 13:2».
