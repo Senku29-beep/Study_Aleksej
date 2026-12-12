@@ -407,8 +407,16 @@ export function validateAppsScriptUrl(scriptUrl: string): string {
   if (!/^https:\/\/script\.google(usercontent)?\.com\//i.test(cleanUrl)) {
     throw new Error('Укажите ссылку вида https://script.google.com/macros/s/…/exec');
   }
+  if (/\/dev(\?|$)/i.test(cleanUrl)) {
+    throw new Error(
+      'Указана тестовая ссылка /dev. Нажмите «Развернуть → Новое развёртывание» и скопируйте ссылку, оканчивающуюся на /exec.'
+    );
+  }
   return cleanUrl;
 }
+
+const APPS_SCRIPT_FETCH_HINT =
+  'Не удалось подключиться к Google Apps Script (CORS / доступ). Проверьте в таблице: Расширения → Apps Script → Начать развёртывание → Новое развёртывание: ссылка оканчивается на /exec, «Выполнять от имени: Меня», «У кого есть доступ: Все».';
 
 export async function fetchGoogleSheetsRowsViaAppsScript(
   scriptUrl: string,
@@ -446,7 +454,20 @@ export async function fetchGoogleSheetsRowsViaAppsScript(
   const sep = cleanUrl.includes('?') ? '&' : '?';
   const gidQ = gid ? `gid=${encodeURIComponent(gid)}&` : '';
   const finalUrl = `${cleanUrl}${sep}${gidQ}t=${Date.now()}`;
-  const res = await fetch(finalUrl);
+  let res: Response;
+  try {
+    res = await fetch(finalUrl, {
+      cache: 'no-store',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(APPS_SCRIPT_FETCH_HINT);
+    }
+    throw err;
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} при чтении таблицы через Apps Script`);
   }
@@ -497,11 +518,23 @@ export async function pushSheetBatchViaAppsScript(
   }
 
   // Direct POST with text/plain avoids CORS preflight on static hosting (GitHub Pages)
-  const res = await fetch(cleanUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(bodyPayload),
-  });
+  let res: Response;
+  try {
+    res = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(bodyPayload),
+      cache: 'no-store',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(APPS_SCRIPT_FETCH_HINT);
+    }
+    throw err;
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} при записи в Google Таблицу`);
   }
