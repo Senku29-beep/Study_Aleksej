@@ -20,7 +20,7 @@ import { UniversitiesView } from './components/UniversitiesView';
 import { WinterOverlay } from './components/WinterOverlay';
 import { DEFAULT_DRIVE_FOLDERS } from './constants/planner';
 import { usePlannerStore } from './hooks/usePlannerStore';
-import type { Lesson, NavTab, SubjectKey } from './types/planner';
+import type { ExamSubjectKey, Lesson, NavTab, SubjectKey } from './types/planner';
 import { exportFullPlannerToExcel, importPlannerDataFromExcel } from './utils/excel';
 import { todayISO } from './utils/helpers';
 import { buildSmartWindowPlan } from './utils/smartSchedule';
@@ -205,7 +205,7 @@ export default function App() {
 
   const handleScheduleWeakTask = useCallback(
     (
-      subj: 'russian' | 'math' | 'physics' | 'informatics',
+      subj: ExamSubjectKey,
       taskNum: number,
       specTitle: string,
       lostPoints: number,
@@ -552,6 +552,7 @@ export default function App() {
         exams={store.exams}
         profile={store.profile}
         isSyncing={store.isSyncing}
+        pendingSheetOpsCount={store.pendingSheetOpsCount}
         sheetsSyncError={store.sheetsSyncError}
         isDriveSyncing={store.isDriveSyncing}
         driveSyncError={store.driveSyncError}
@@ -561,8 +562,11 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onUpdateProfile={store.updateProfile}
         onToggleWinter={store.toggleWinterMode}
-        onSyncSheets={(urlOverride, examsUrlOverride) =>
-          void store.syncSheets(false, urlOverride, examsUrlOverride)
+        onSyncSheets={(urlOverride, examsUrlOverride, scriptUrlOverride) =>
+          void store.syncSheets(false, urlOverride, examsUrlOverride, scriptUrlOverride)
+        }
+        onPushAllToSheets={(scriptUrlOverride, csvUrlOverride) =>
+          void store.pushAllToGoogleSheets(scriptUrlOverride, csvUrlOverride)
         }
         onConnectGoogleDrive={() => void store.connectAndSyncGoogleDrive()}
         onDisconnectGoogleDrive={() => void store.disconnectGoogleDrive()}
