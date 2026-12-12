@@ -360,6 +360,71 @@ async function startServer() {
     }
   });
 
+  app.post('/api/sheets-script', async (req, res) => {
+    const action = req.body?.action === 'write' ? 'write' : 'read';
+    const rawUrl = typeof req.body?.scriptUrl === 'string' ? req.body.scriptUrl.trim() : '';
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Некорректная ссылка Apps Script' });
+      return;
+    }
+
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      !(
+        parsedUrl.hostname === 'script.google.com' ||
+        parsedUrl.hostname === 'script.googleusercontent.com'
+      )
+    ) {
+      res.status(400).json({ error: 'Разрешены только ссылки https://script.google.com/...' });
+      return;
+    }
+
+    try {
+      let upstream: Response;
+      if (action === 'write') {
+        const payload = req.body?.payload ?? {};
+        upstream = await fetch(parsedUrl.toString(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+          redirect: 'follow',
+          signal: AbortSignal.timeout(20000),
+        });
+      } else {
+        const gid = typeof req.body?.gid === 'string' ? req.body.gid.trim() : '';
+        if (gid) parsedUrl.searchParams.set('gid', gid);
+        parsedUrl.searchParams.set('t', String(Date.now()));
+        upstream = await fetch(parsedUrl.toString(), {
+          cache: 'no-store',
+          redirect: 'follow',
+          signal: AbortSignal.timeout(15000),
+        });
+      }
+
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: `HTTP ${upstream.status} при обращении к Apps Script` });
+        return;
+      }
+      const text = await upstream.text();
+      if (text.trim().startsWith('<')) {
+        res.status(502).json({
+          error: 'Скрипт вернул HTML вместо JSON — проверьте, что в развёртывании выбрано «Доступ: Все».',
+        });
+        return;
+      }
+      const json = JSON.parse(text);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(json);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Ошибка обращения к Apps Script таблицы';
+      res.status(502).json({ error: message });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
