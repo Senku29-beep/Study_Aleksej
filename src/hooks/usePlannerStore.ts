@@ -57,6 +57,52 @@ import {
   minutesToHHMM,
   weekdayIndexFromISO,
 } from '../utils/smartSchedule';
+import {
+  buildExamSyncOp,
+  buildLessonSyncOp,
+  extractExamBaseline,
+  extractLessonBaseline,
+  extractSheetGid,
+  fetchGoogleSheetsRowsViaAppsScript,
+  mergeSheetExamWithLocal,
+  mergeSheetLessonWithLocal,
+  pushSheetBatchViaAppsScript,
+  type SheetSyncOperation,
+} from '../utils/sheetsSync';
+
+function withSheetBaselineSnapshot(l: Lesson): Lesson {
+  if (l.sheetBaseline) return l;
+  if (l.source === 'sheet' || l.id.startsWith('sheet-')) {
+    return { ...l, sheetBaseline: extractLessonBaseline(l) };
+  }
+  return l;
+}
+
+function withExamBaselineSnapshot(a: ExamAttempt): ExamAttempt {
+  if (a.sheetBaseline) return a;
+  if (a.source === 'sheet' || a.id.startsWith('sheet-ex-')) {
+    return { ...a, sheetBaseline: extractExamBaseline(a) };
+  }
+  return a;
+}
+
+function loadPendingSheetOps(): SheetSyncOperation[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.PENDING_SHEET_OPS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingSheetOps(ops: SheetSyncOperation[]) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.PENDING_SHEET_OPS, JSON.stringify(ops));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const VALID_SUBJECTS = new Set<SubjectKey>(['physics', 'informatics', 'math', 'russian']);
 
@@ -90,6 +136,8 @@ function normalizeLesson(raw: Partial<Lesson>): Lesson {
     isDemo: raw.isDemo,
     source: raw.source,
     sheetStatus: raw.sheetStatus,
+    sheetRowId: raw.sheetRowId,
+    sheetBaseline: raw.sheetBaseline,
     reviewInterval: raw.reviewInterval,
   };
 }
@@ -123,7 +171,7 @@ function loadInitialLessons(): Lesson[] {
         },
         {
           id: `demo_1_${Date.now()}`,
-          title: 'Демо: законы сохранения энергии и импульса',
+          title: 'Демо: законы сохранения и динамика в механике (№22, №26)',
           platform: 'Вебиум',
           duration: 45,
           date: t,
@@ -138,9 +186,24 @@ function loadInitialLessons(): Lesson[] {
         },
         {
           id: `demo_2_${Date.now()}`,
-          title: 'Демо: динамическое программирование (№27)',
+          title: 'Демо: задание №8 и структура сочинения (№27)',
           platform: 'Школково',
           duration: 40,
+          date: addDays(t, 1),
+          subjects: ['russian'],
+          priority: 'medium',
+          notes: '',
+          subtasks: [],
+          files: [],
+          status: 'planned',
+          isDemo: true,
+          createdAt: Date.now() + 2,
+        },
+        {
+          id: `demo_3_${Date.now()}`,
+          title: 'Демо: динамическое программирование и задание №26',
+          platform: '100балльный репетитор',
+          duration: 45,
           date: addDays(t, 1),
           subjects: ['informatics'],
           priority: 'medium',
@@ -149,7 +212,7 @@ function loadInitialLessons(): Lesson[] {
           files: [],
           status: 'planned',
           isDemo: true,
-          createdAt: Date.now() + 2,
+          createdAt: Date.now() + 3,
         },
       ];
       localStorage.setItem(STORAGE_KEYS.LESSONS, JSON.stringify(demo));
@@ -301,7 +364,9 @@ function loadInitialCodifier(): CodifierTopic[] {
     const rawV2 = localStorage.getItem(STORAGE_KEYS.CODIFIER);
     if (rawV2 !== null) {
       const parsed = JSON.parse(rawV2);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.filter((t: CodifierTopic) => VALID_SUBJECTS.has(t.subject));
+      }
     }
     // Migrate statuses & custom topics from legacy codifier_v1 if present
     const rawLegacy = localStorage.getItem(STORAGE_KEYS.CODIFIER_LEGACY);
@@ -373,9 +438,13 @@ function loadInitialFocus(): FocusState {
 }
 
 function loadInitialTheme(): 'light' | 'dark' {
-  const saved = localStorage.getItem(STORAGE_KEYS.THEME);
-  if (saved === 'dark' || saved === 'light') return saved;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.THEME);
+    if (saved === 'dark' || saved === 'light') return saved;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
 }
 
 export function usePlannerStore() {
@@ -390,16 +459,27 @@ export function usePlannerStore() {
   const [codifierTopics, setCodifierTopics] = useState<CodifierTopic[]>(loadInitialCodifier);
   const [focus, setFocus] = useState<FocusState>(loadInitialFocus);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
-  const [winterMode, setWinterMode] = useState<boolean>(
-    () => localStorage.getItem(STORAGE_KEYS.WINTER) === '1'
-  );
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(
-    () => localStorage.getItem(STORAGE_KEYS.SOUND) === '1'
-  );
+  const [winterMode, setWinterMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.WINTER) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.SOUND) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confettiKey, setConfettiKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
+  const [pendingSheetOpsCount, setPendingSheetOpsCount] = useState<number>(
+    () => loadPendingSheetOps().length
+  );
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
   const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
   const [driveNeedsAuth, setDriveNeedsAuth] = useState(true);
@@ -409,7 +489,15 @@ export function usePlannerStore() {
   soundRef.current = soundEnabled;
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  const lessonsRef = useRef(lessons);
+  lessonsRef.current = lessons;
+  const examsRef = useRef(exams);
+  examsRef.current = exams;
   const isSyncingRef = useRef(false);
+  const isPushingSheetsRef = useRef(false);
+  const pendingSheetOpsRef = useRef<SheetSyncOperation[]>(loadPendingSheetOps());
+  const flushTimerRef = useRef<number | null>(null);
+  const lastAutoSyncRef = useRef(0);
 
   useEffect(() => {
     const unsub = initDriveAuth(
@@ -672,6 +760,154 @@ export function usePlannerStore() {
     setFocus((prev) => ({ ...prev, lessonId: null, lessonTitle: null }));
   }, []);
 
+  const flushPendingSheetOps = useCallback(
+    async (scriptUrlOverride?: string, csvUrlOverride?: string): Promise<number> => {
+      const curProfile = profileRef.current;
+      const scriptUrl = (
+        scriptUrlOverride !== undefined ? scriptUrlOverride : curProfile.sheetsAppsScriptUrl || ''
+      ).trim();
+      const batch = pendingSheetOpsRef.current;
+      if (!scriptUrl || batch.length === 0 || isPushingSheetsRef.current) {
+        return 0;
+      }
+
+      isPushingSheetsRef.current = true;
+      const snapshot = batch.slice();
+      const remainingAtStart: SheetSyncOperation[] = [];
+      pendingSheetOpsRef.current = remainingAtStart;
+      savePendingSheetOps(remainingAtStart);
+      setPendingSheetOpsCount(0);
+
+      try {
+        const gid = extractSheetGid(
+          csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
+        );
+        const { applied } = await pushSheetBatchViaAppsScript(scriptUrl, gid, snapshot);
+        lastAutoSyncRef.current = Date.now();
+
+        const pushedLessonIds = new Set(
+          snapshot.filter((op) => op.op === 'upsert_lesson').map((op) => op.syncId)
+        );
+        const deletedLessonIds = new Set(
+          snapshot.filter((op) => op.op === 'delete_lesson').map((op) => op.syncId)
+        );
+        const pushedExamIds = new Set(
+          snapshot.filter((op) => op.op === 'upsert_exam').map((op) => op.syncId)
+        );
+        const deletedExamIds = new Set(
+          snapshot.filter((op) => op.op === 'delete_exam').map((op) => op.syncId)
+        );
+
+        if (pushedLessonIds.size > 0) {
+          setLessons((prev) =>
+            prev.map((l) => {
+              const sid = l.sheetRowId || l.id;
+              if (!pushedLessonIds.has(sid) && !pushedLessonIds.has(l.id)) return l;
+              return {
+                ...l,
+                source: 'sheet',
+                sheetRowId: sid,
+                sheetStatus: l.status,
+                sheetBaseline: extractLessonBaseline(l),
+              };
+            })
+          );
+        }
+
+        if (pushedExamIds.size > 0) {
+          setExams((prev) => {
+            const next: ExamsData = { ...prev };
+            for (const key of ['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]) {
+              const st = next[key];
+              if (!st) continue;
+              next[key] = {
+                ...st,
+                attempts: st.attempts.map((a) => {
+                  const sid = a.sheetRowId || a.id;
+                  if (!pushedExamIds.has(sid) && !pushedExamIds.has(a.id)) return a;
+                  return {
+                    ...a,
+                    source: 'sheet',
+                    sheetRowId: sid,
+                    sheetBaseline: extractExamBaseline(a),
+                  };
+                }),
+              };
+            }
+            return next;
+          });
+        }
+
+        setSheetsSyncError(null);
+        setProfile((prev) => ({
+          ...prev,
+          sheetsLastSyncAt: Date.now(),
+          deletedSheetLessonIds: (prev.deletedSheetLessonIds || []).filter(
+            (id) => !deletedLessonIds.has(id)
+          ),
+          deletedSheetExamIds: (prev.deletedSheetExamIds || []).filter(
+            (id) => !deletedExamIds.has(id)
+          ),
+        }));
+        return applied;
+      } catch (err) {
+        // Restore failed batch before any newly queued ops
+        const mergedBack = [...snapshot];
+        for (const newer of pendingSheetOpsRef.current) {
+          const idx = mergedBack.findIndex((x) => x.syncId === newer.syncId);
+          if (idx >= 0) mergedBack[idx] = newer;
+          else mergedBack.push(newer);
+        }
+        pendingSheetOpsRef.current = mergedBack;
+        savePendingSheetOps(mergedBack);
+        setPendingSheetOpsCount(mergedBack.length);
+        const msg =
+          err instanceof Error ? err.message : 'Ошибка записи изменений в Google Таблицу';
+        setSheetsSyncError(msg);
+        return 0;
+      } finally {
+        isPushingSheetsRef.current = false;
+      }
+    },
+    []
+  );
+
+  const enqueueSheetOps = useCallback(
+    (ops: SheetSyncOperation[]) => {
+      if (!ops.length) return;
+      lastAutoSyncRef.current = Date.now();
+      const scriptUrl = (profileRef.current.sheetsAppsScriptUrl || '').trim();
+      if (!scriptUrl) return;
+
+      const next = pendingSheetOpsRef.current.slice();
+      for (const op of ops) {
+        const idx = next.findIndex((item) => item.syncId === op.syncId);
+        if (idx >= 0) {
+          const existing = next[idx];
+          next[idx] = {
+            ...op,
+            matchTitle: existing.matchTitle || op.matchTitle,
+            matchDate: existing.matchDate || op.matchDate,
+          };
+        } else {
+          next.push(op);
+        }
+      }
+      pendingSheetOpsRef.current = next;
+      savePendingSheetOps(next);
+      setPendingSheetOpsCount(next.length);
+
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+      }
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        void flushPendingSheetOps();
+      }, 350);
+    },
+    [flushPendingSheetOps]
+  );
+
   // Lessons operations
   const addLesson = useCallback(
     (data: Omit<Lesson, 'id' | 'status' | 'createdAt'>) => {
@@ -682,21 +918,44 @@ export function usePlannerStore() {
         createdAt: Date.now(),
       };
       setLessons((prev) => [created, ...prev]);
+      if (!created.isDemo) {
+        enqueueSheetOps([buildLessonSyncOp('upsert_lesson', created)]);
+      }
       showToast('Урок добавлен', { type: 'success' });
       return created;
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const updateLesson = useCallback(
     (id: string, patch: Partial<Lesson>) => {
-      setLessons((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+      const current = lessonsRef.current.find((l) => l.id === id);
+      setLessons((prev) =>
+        prev.map((l) => (l.id === id ? { ...withSheetBaselineSnapshot(l), ...patch } : l))
+      );
+      if (current && !current.isDemo) {
+        const base = withSheetBaselineSnapshot(current);
+        const updated: Lesson = { ...base, ...patch };
+        enqueueSheetOps([buildLessonSyncOp('upsert_lesson', updated)]);
+      }
     },
-    []
+    [enqueueSheetOps]
   );
 
   const toggleLesson = useCallback(
     (id: string) => {
+      const current = lessonsRef.current.find((l) => l.id === id);
+      if (current && !current.isDemo) {
+        const base = withSheetBaselineSnapshot(current);
+        const becomingDone = base.status !== 'done';
+        const updated: Lesson = {
+          ...base,
+          status: becomingDone ? 'done' : 'planned',
+          completedAt: becomingDone ? new Date().toISOString() : undefined,
+        };
+        enqueueSheetOps([buildLessonSyncOp('upsert_lesson', updated)]);
+      }
+
       setLessons((prev) => {
         const target = prev.find((l) => l.id === id);
         if (!target) return prev;
@@ -705,7 +964,7 @@ export function usePlannerStore() {
         const next = prev.map((l) =>
           l.id === id
             ? {
-                ...l,
+                ...withSheetBaselineSnapshot(l),
                 status: becomingDone ? ('done' as const) : ('planned' as const),
                 completedAt: becomingDone ? new Date().toISOString() : undefined,
               }
@@ -734,55 +993,117 @@ export function usePlannerStore() {
         return next;
       });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const removeLesson = useCallback(
     (id: string) => {
+      const target = lessonsRef.current.find((l) => l.id === id);
+      const trackedIds = target
+        ? [target.id, target.sheetRowId].filter((x): x is string => Boolean(x))
+        : [id];
+
+      if (target && (target.source === 'sheet' || target.id.startsWith('sheet-'))) {
+        setProfile((prev) => ({
+          ...prev,
+          deletedSheetLessonIds: Array.from(
+            new Set([...(prev.deletedSheetLessonIds || []), ...trackedIds])
+          ).slice(-200),
+        }));
+      }
+      if (target && !target.isDemo) {
+        enqueueSheetOps([buildLessonSyncOp('delete_lesson', target)]);
+      }
+
       setLessons((prev) => {
         const backup = prev;
         const next = prev.filter((l) => l.id !== id);
         showToast('Урок удалён', {
           type: 'info',
-          onUndo: () => setLessons(backup),
+          onUndo: () => {
+            setLessons(backup);
+            if (target) {
+              setProfile((p) => ({
+                ...p,
+                deletedSheetLessonIds: (p.deletedSheetLessonIds || []).filter(
+                  (x) => !trackedIds.includes(x)
+                ),
+              }));
+              if (!target.isDemo) {
+                enqueueSheetOps([buildLessonSyncOp('upsert_lesson', target)]);
+              }
+            }
+          },
         });
         return next;
       });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const postponeLesson = useCallback(
     (id: string, days = 1) => {
+      const target = lessonsRef.current.find((l) => l.id === id);
+      if (target) {
+        const base = withSheetBaselineSnapshot(target);
+        const anchor = base.date && base.date >= todayISO() ? base.date : todayISO();
+        const newDate = addDays(anchor, days);
+        if (!base.isDemo) {
+          enqueueSheetOps([buildLessonSyncOp('upsert_lesson', { ...base, date: newDate })]);
+        }
+      }
       setLessons((prev) =>
         prev.map((l) => {
           if (l.id !== id) return l;
-          const base = l.date && l.date >= todayISO() ? l.date : todayISO();
-          const newDate = addDays(base, days);
+          const base = withSheetBaselineSnapshot(l);
+          const anchor = base.date && base.date >= todayISO() ? base.date : todayISO();
+          const newDate = addDays(anchor, days);
           showToast(`Перенесено на ${formatDate(newDate)}`, { type: 'info' });
-          return { ...l, date: newDate };
+          return { ...base, date: newDate };
         })
       );
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const moveLessonToDate = useCallback(
     (id: string, date: string, status?: 'planned' | 'done', startTime?: string | null) => {
+      const target = lessonsRef.current.find((l) => l.id === id);
+      if (target) {
+        const base = withSheetBaselineSnapshot(target);
+        const nextStatus = status ?? base.status;
+        const nextTime =
+          startTime === null ? undefined : startTime !== undefined ? startTime : base.startTime;
+        const updated: Lesson = {
+          ...base,
+          date,
+          startTime: nextTime,
+          status: nextStatus,
+          completedAt:
+            nextStatus === 'done'
+              ? base.completedAt || new Date().toISOString()
+              : undefined,
+        };
+        if (!updated.isDemo) {
+          enqueueSheetOps([buildLessonSyncOp('upsert_lesson', updated)]);
+        }
+      }
+
       setLessons((prev) =>
         prev.map((l) => {
           if (l.id !== id) return l;
-          const nextStatus = status ?? l.status;
+          const base = withSheetBaselineSnapshot(l);
+          const nextStatus = status ?? base.status;
           const nextTime =
-            startTime === null ? undefined : startTime !== undefined ? startTime : l.startTime;
+            startTime === null ? undefined : startTime !== undefined ? startTime : base.startTime;
           return {
-            ...l,
+            ...base,
             date,
             startTime: nextTime,
             status: nextStatus,
             completedAt:
               nextStatus === 'done'
-                ? l.completedAt || new Date().toISOString()
+                ? base.completedAt || new Date().toISOString()
                 : undefined,
           };
         })
@@ -792,28 +1113,32 @@ export function usePlannerStore() {
         showToast(`Перенесено на ${formatDate(date)}${timeSuffix}`, { type: 'info' });
       }
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const duplicateLesson = useCallback(
     (id: string) => {
-      setLessons((prev) => {
-        const l = prev.find((x) => x.id === id);
-        if (!l) return prev;
-        const copy: Lesson = {
-          ...l,
-          id: generateId('copy'),
-          status: 'planned',
-          completedAt: undefined,
-          createdAt: Date.now(),
-          subtasks: (l.subtasks || []).map((s) => ({ text: s.text, done: false })),
-          files: (l.files || []).slice(),
-        };
-        showToast('Урок дублирован', { type: 'success' });
-        return [copy, ...prev];
-      });
+      const src = lessonsRef.current.find((x) => x.id === id);
+      if (!src) return;
+      const copy: Lesson = {
+        ...src,
+        id: generateId('copy'),
+        source: undefined,
+        sheetRowId: undefined,
+        sheetStatus: undefined,
+        sheetBaseline: undefined,
+        isDemo: false,
+        status: 'planned',
+        completedAt: undefined,
+        createdAt: Date.now(),
+        subtasks: (src.subtasks || []).map((s) => ({ text: s.text, done: false })),
+        files: (src.files || []).slice(),
+      };
+      setLessons((prev) => [copy, ...prev]);
+      enqueueSheetOps([buildLessonSyncOp('upsert_lesson', copy)]);
+      showToast('Урок дублирован', { type: 'success' });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const scheduleReview = useCallback(
@@ -822,6 +1147,11 @@ export function usePlannerStore() {
       const copy: Lesson = {
         ...lesson,
         id: generateId('rev'),
+        source: undefined,
+        sheetRowId: undefined,
+        sheetStatus: undefined,
+        sheetBaseline: undefined,
+        isDemo: false,
         title: lesson.title.startsWith('Повторение:') ? lesson.title : `Повторение: ${lesson.title}`,
         date: reviewDate,
         status: 'planned',
@@ -832,40 +1162,59 @@ export function usePlannerStore() {
         files: (lesson.files || []).slice(),
       };
       setLessons((prev) => [copy, ...prev]);
+      enqueueSheetOps([buildLessonSyncOp('upsert_lesson', copy)]);
       showToast(`Повторение запланировано на ${formatDate(reviewDate)} (+${daysOffset} дн.)`, {
         type: 'success',
       });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const toggleSubtask = useCallback(
     (lessonId: string, idx: number) => {
+      const target = lessonsRef.current.find((l) => l.id === lessonId);
+      if (target && target.subtasks[idx] && !target.isDemo) {
+        const base = withSheetBaselineSnapshot(target);
+        const nextSubtasks = base.subtasks.map((st, i) =>
+          i === idx ? { ...st, done: !st.done } : st
+        );
+        enqueueSheetOps([buildLessonSyncOp('upsert_lesson', { ...base, subtasks: nextSubtasks })]);
+      }
       setLessons((prev) =>
         prev.map((l) => {
           if (l.id !== lessonId || !l.subtasks[idx]) return l;
-          const nextSubtasks = l.subtasks.map((st, i) =>
+          const base = withSheetBaselineSnapshot(l);
+          const nextSubtasks = base.subtasks.map((st, i) =>
             i === idx ? { ...st, done: !st.done } : st
           );
-          if (!l.subtasks[idx].done) playSound('tick', soundRef.current);
-          return { ...l, subtasks: nextSubtasks };
+          if (!base.subtasks[idx].done) playSound('tick', soundRef.current);
+          return { ...base, subtasks: nextSubtasks };
         })
       );
     },
-    []
+    [enqueueSheetOps]
   );
 
-  const addSubtask = useCallback((lessonId: string, text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    setLessons((prev) =>
-      prev.map((l) =>
-        l.id === lessonId
-          ? { ...l, subtasks: [...l.subtasks, { text: trimmed, done: false }] }
-          : l
-      )
-    );
-  }, []);
+  const addSubtask = useCallback(
+    (lessonId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const target = lessonsRef.current.find((l) => l.id === lessonId);
+      if (target && !target.isDemo) {
+        const base = withSheetBaselineSnapshot(target);
+        const nextSubtasks = [...base.subtasks, { text: trimmed, done: false }];
+        enqueueSheetOps([buildLessonSyncOp('upsert_lesson', { ...base, subtasks: nextSubtasks })]);
+      }
+      setLessons((prev) =>
+        prev.map((l) => {
+          if (l.id !== lessonId) return l;
+          const base = withSheetBaselineSnapshot(l);
+          return { ...base, subtasks: [...base.subtasks, { text: trimmed, done: false }] };
+        })
+      );
+    },
+    [enqueueSheetOps]
+  );
 
   const reorderLessons = useCallback(
     (srcId: string, dstId: string) => {
@@ -886,94 +1235,164 @@ export function usePlannerStore() {
 
   const postponeAllOverdue = useCallback(() => {
     const t = todayISO();
+    const ops: SheetSyncOperation[] = [];
     let count = 0;
     setLessons((prev) =>
       prev.map((l) => {
         if (l.status !== 'done' && l.date && l.date < t) {
           count++;
-          return { ...l, date: t };
+          const base = withSheetBaselineSnapshot(l);
+          const updated = { ...base, date: t };
+          if (!updated.isDemo) ops.push(buildLessonSyncOp('upsert_lesson', updated));
+          return updated;
         }
         return l;
       })
     );
+    if (ops.length > 0) enqueueSheetOps(ops);
     if (count > 0) showToast(`Перенесено на сегодня: ${count}`, { type: 'success' });
-  }, [showToast]);
+  }, [enqueueSheetOps, showToast]);
 
   const distributeOverdue = useCallback(() => {
     const t = todayISO();
-    setLessons((prev) => {
-      const overdue = prev.filter((l) => l.status !== 'done' && l.date && l.date < t);
-      if (!overdue.length) return prev;
+    const current = lessonsRef.current;
+    const overdue = current.filter((l) => l.status !== 'done' && l.date && l.date < t);
+    if (!overdue.length) return;
 
-      const cap = profile.dailyCapacityMinutes || 180;
-      const dayMinutes = new Map<string, number>();
-      prev.forEach((l) => {
-        if (l.status !== 'done' && l.date && l.date >= t) {
-          dayMinutes.set(l.date, (dayMinutes.get(l.date) || 0) + (Number(l.duration) || 30));
-        }
-      });
-
-      const allScheduledLessons = prev.filter((l) => l.status !== 'done' && l.date && l.date >= t);
-      const assignments = new Map<string, { date: string; startTime?: string }>();
-      overdue.forEach((l) => {
-        const dur = Number(l.duration) || 35;
-        let dayOffset = 0;
-        while (dayOffset < 14) {
-          const candidate = addDays(t, dayOffset);
-          const used = dayMinutes.get(candidate) || 0;
-          if (used + dur <= cap || dayOffset === 13) {
-            const freeWins = computeFreeWindowsForDate(
-              candidate,
-              scheduleBlocks,
-              allScheduledLessons,
-              Math.min(35, dur)
-            );
-            const matchedWin = freeWins.find((w) => w.durationMin >= dur);
-            const matchedStart = matchedWin ? minutesToHHMM(matchedWin.startMin) : l.startTime;
-
-            assignments.set(l.id, { date: candidate, startTime: matchedStart });
-            dayMinutes.set(candidate, used + dur);
-            allScheduledLessons.push({ ...l, date: candidate, startTime: matchedStart });
-            break;
-          }
-          dayOffset++;
-        }
-      });
-
-      showToast(`Умное распределение: ${overdue.length} просроч. уроков разнесены по свободным окнам`, {
-        type: 'success',
-      });
-      return prev.map((l) => {
-        const assign = assignments.get(l.id);
-        return assign ? { ...l, date: assign.date, startTime: assign.startTime } : l;
-      });
+    const cap = profile.dailyCapacityMinutes || 180;
+    const dayMinutes = new Map<string, number>();
+    current.forEach((l) => {
+      if (l.status !== 'done' && l.date && l.date >= t) {
+        dayMinutes.set(l.date, (dayMinutes.get(l.date) || 0) + (Number(l.duration) || 30));
+      }
     });
-  }, [profile.dailyCapacityMinutes, scheduleBlocks, showToast]);
+
+    const allScheduledLessons = current.filter((l) => l.status !== 'done' && l.date && l.date >= t);
+    const assignments = new Map<string, { date: string; startTime?: string }>();
+    overdue.forEach((l) => {
+      const dur = Number(l.duration) || 35;
+      let dayOffset = 0;
+      while (dayOffset < 14) {
+        const candidate = addDays(t, dayOffset);
+        const used = dayMinutes.get(candidate) || 0;
+        if (used + dur <= cap || dayOffset === 13) {
+          const freeWins = computeFreeWindowsForDate(
+            candidate,
+            scheduleBlocks,
+            allScheduledLessons,
+            Math.min(35, dur)
+          );
+          const matchedWin = freeWins.find((w) => w.durationMin >= dur);
+          const matchedStart = matchedWin ? minutesToHHMM(matchedWin.startMin) : l.startTime;
+
+          assignments.set(l.id, { date: candidate, startTime: matchedStart });
+          dayMinutes.set(candidate, used + dur);
+          allScheduledLessons.push({ ...l, date: candidate, startTime: matchedStart });
+          break;
+        }
+        dayOffset++;
+      }
+    });
+
+    const ops: SheetSyncOperation[] = [];
+    setLessons((prev) =>
+      prev.map((l) => {
+        const assign = assignments.get(l.id);
+        if (!assign) return l;
+        const base = withSheetBaselineSnapshot(l);
+        const updated = { ...base, date: assign.date, startTime: assign.startTime };
+        if (!updated.isDemo) ops.push(buildLessonSyncOp('upsert_lesson', updated));
+        return updated;
+      })
+    );
+    if (ops.length > 0) enqueueSheetOps(ops);
+    showToast(`Умное распределение: ${overdue.length} просроч. уроков разнесены по свободным окнам`, {
+      type: 'success',
+    });
+  }, [enqueueSheetOps, profile.dailyCapacityMinutes, scheduleBlocks, showToast]);
 
   const deleteAllDone = useCallback(() => {
+    const doneList = lessonsRef.current.filter((l) => l.status === 'done');
+    if (!doneList.length) return;
+    const deletedTracked = doneList
+      .filter((l) => l.source === 'sheet' || l.id.startsWith('sheet-'))
+      .flatMap((l) => [l.id, l.sheetRowId].filter((x): x is string => Boolean(x)));
+    if (deletedTracked.length > 0) {
+      setProfile((prev) => ({
+        ...prev,
+        deletedSheetLessonIds: Array.from(
+          new Set([...(prev.deletedSheetLessonIds || []), ...deletedTracked])
+        ).slice(-200),
+      }));
+    }
+    const delOps = doneList.filter((l) => !l.isDemo).map((l) => buildLessonSyncOp('delete_lesson', l));
+    if (delOps.length > 0) enqueueSheetOps(delOps);
+
     setLessons((prev) => {
       const backup = prev;
-      const count = prev.filter((l) => l.status === 'done').length;
-      if (!count) return prev;
-      showToast(`Удалено выполненных: ${count}`, {
+      showToast(`Удалено выполненных: ${doneList.length}`, {
         type: 'info',
-        onUndo: () => setLessons(backup),
+        onUndo: () => {
+          setLessons(backup);
+          if (deletedTracked.length > 0) {
+            setProfile((p) => ({
+              ...p,
+              deletedSheetLessonIds: (p.deletedSheetLessonIds || []).filter(
+                (x) => !deletedTracked.includes(x)
+              ),
+            }));
+          }
+          const restoreOps = doneList
+            .filter((l) => !l.isDemo)
+            .map((l) => buildLessonSyncOp('upsert_lesson', l));
+          if (restoreOps.length > 0) enqueueSheetOps(restoreOps);
+        },
       });
       return prev.filter((l) => l.status !== 'done');
     });
-  }, [showToast]);
+  }, [enqueueSheetOps, showToast]);
 
   const deleteAllLessons = useCallback(() => {
+    const all = lessonsRef.current;
+    if (!all.length) return;
+    const deletedTracked = all
+      .filter((l) => l.source === 'sheet' || l.id.startsWith('sheet-'))
+      .flatMap((l) => [l.id, l.sheetRowId].filter((x): x is string => Boolean(x)));
+    if (deletedTracked.length > 0) {
+      setProfile((prev) => ({
+        ...prev,
+        deletedSheetLessonIds: Array.from(
+          new Set([...(prev.deletedSheetLessonIds || []), ...deletedTracked])
+        ).slice(-200),
+      }));
+    }
+    const delOps = all.filter((l) => !l.isDemo).map((l) => buildLessonSyncOp('delete_lesson', l));
+    if (delOps.length > 0) enqueueSheetOps(delOps);
+
     setLessons((prev) => {
       if (!prev.length) return prev;
       const backup = prev;
       showToast(`Удалено уроков: ${prev.length}`, {
         type: 'info',
-        onUndo: () => setLessons(backup),
+        onUndo: () => {
+          setLessons(backup);
+          if (deletedTracked.length > 0) {
+            setProfile((p) => ({
+              ...p,
+              deletedSheetLessonIds: (p.deletedSheetLessonIds || []).filter(
+                (x) => !deletedTracked.includes(x)
+              ),
+            }));
+          }
+          const restoreOps = all
+            .filter((l) => !l.isDemo)
+            .map((l) => buildLessonSyncOp('upsert_lesson', l));
+          if (restoreOps.length > 0) enqueueSheetOps(restoreOps);
+        },
       });
       return [];
     });
-  }, [showToast]);
+  }, [enqueueSheetOps, showToast]);
 
   const clearDemo = useCallback(() => {
     setLessons((prev) => prev.filter((l) => !l.isDemo));
@@ -982,22 +1401,24 @@ export function usePlannerStore() {
 
   const importLessonsMerge = useCallback(
     (incoming: Lesson[]) => {
-      let added = 0;
+      let added: Lesson[] = [];
       setLessons((prev) => {
         const keys = new Set(prev.map((l) => `${l.title}|${l.date || ''}`.toLowerCase()));
-        const unique = incoming.filter((l) => !keys.has(`${l.title}|${l.date || ''}`.toLowerCase()));
-        added = unique.length;
-        return [...prev, ...unique];
+        added = incoming.filter((l) => !keys.has(`${l.title}|${l.date || ''}`.toLowerCase()));
+        return [...prev, ...added];
       });
-      showToast(`Импортировано уроков: ${added}`, { type: 'success' });
+      if (added.length > 0) {
+        enqueueSheetOps(added.filter((l) => !l.isDemo).map((l) => buildLessonSyncOp('upsert_lesson', l)));
+      }
+      showToast(`Импортировано уроков: ${added.length}`, { type: 'success' });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const importExamsMerge = useCallback(
     (incoming: MappedSheetExam[]) => {
       if (!incoming.length) return 0;
-      let added = 0;
+      const addedOps: SheetSyncOperation[] = [];
       setExams((prev) => {
         const next: ExamsData = { ...prev };
         for (const item of incoming) {
@@ -1009,7 +1430,7 @@ export function usePlannerStore() {
               a.note.toLowerCase() === item.attempt.note.toLowerCase()
           );
           if (!dup) {
-            added++;
+            addedOps.push(buildExamSyncOp('upsert_exam', item.subject, item.attempt));
             next[item.subject] = {
               ...cur,
               attempts: [...cur.attempts, item.attempt],
@@ -1018,17 +1439,23 @@ export function usePlannerStore() {
         }
         return next;
       });
-      if (added > 0) {
-        showToast(`Импортировано пробников: ${added}`, { type: 'success' });
+      if (addedOps.length > 0) {
+        enqueueSheetOps(addedOps);
+        showToast(`Импортировано пробников: ${addedOps.length}`, { type: 'success' });
       }
-      return added;
+      return addedOps.length;
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
-  // Google Sheets CSV sync (syncs both lessons and mock exams cleanly on desktop & mobile)
+  // Google Sheets two-way sync (Apps Script read/write + CSV fallback + 3-way merge)
   const syncSheets = useCallback(
-    async (silent = false, urlOverride?: string, examsUrlOverride?: string) => {
+    async (
+      silent = false,
+      urlOverride?: string,
+      examsUrlOverride?: string,
+      scriptUrlOverride?: string
+    ) => {
       if (isSyncingRef.current) return;
       const curProfile = profileRef.current;
       const rawUrl =
@@ -1041,11 +1468,16 @@ export function usePlannerStore() {
         examsUrlOverride !== undefined
           ? examsUrlOverride
           : curProfile.sheetsExamsCsvUrl || '';
+      const scriptUrl = (
+        scriptUrlOverride !== undefined
+          ? scriptUrlOverride
+          : curProfile.sheetsAppsScriptUrl || ''
+      ).trim();
 
       const url = normalizeGoogleSheetsCsvUrl(rawUrl);
       const examsUrl = normalizeGoogleSheetsCsvUrl(rawExamsUrl);
 
-      if (!url && !examsUrl) {
+      if (!scriptUrl && !url && !examsUrl) {
         if (!silent) showToast('Укажите ссылку на Google Таблицу в настройках', { type: 'warning' });
         return;
       }
@@ -1053,14 +1485,38 @@ export function usePlannerStore() {
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
+        // Flush any pending local edits to the Google Sheet before pulling!
+        if (scriptUrl && pendingSheetOpsRef.current.length > 0) {
+          if (flushTimerRef.current !== null) {
+            window.clearTimeout(flushTimerRef.current);
+            flushTimerRef.current = null;
+          }
+          await flushPendingSheetOps(scriptUrl, rawUrl);
+        }
+
         let sheetLessons: Lesson[] = [];
         let sheetExams: MappedSheetExam[] = [];
+        let hasMainSheetSource = false;
 
-        if (url) {
+        if (scriptUrl) {
+          try {
+            const gid = extractSheetGid(rawUrl);
+            const rows = await fetchGoogleSheetsRowsViaAppsScript(scriptUrl, gid);
+            sheetLessons = mapSheetRows(rows);
+            sheetExams = mapSheetExams(rows);
+            hasMainSheetSource = true;
+          } catch (scriptErr) {
+            if (!url) throw scriptErr;
+            console.warn('Apps Script sheet read failed, falling back to CSV:', scriptErr);
+          }
+        }
+
+        if (!hasMainSheetSource && url) {
           const text = await fetchGoogleSheetsCsv(url);
           const parsedRows = parseCSV(text);
           sheetLessons = mapSheetRows(parsedRows);
           sheetExams = mapSheetExams(parsedRows);
+          hasMainSheetSource = true;
         }
 
         if (examsUrl && examsUrl !== url) {
@@ -1075,57 +1531,70 @@ export function usePlannerStore() {
           }
         }
 
-        if (url) {
+        const deletedLessonIds = new Set(profileRef.current.deletedSheetLessonIds || []);
+        const deletedExamIds = new Set(profileRef.current.deletedSheetExamIds || []);
+
+        if (hasMainSheetSource) {
+          const visibleSheetLessons = sheetLessons.filter(
+            (sl) =>
+              !deletedLessonIds.has(sl.id) &&
+              !(sl.sheetRowId && deletedLessonIds.has(sl.sheetRowId))
+          );
+
           setLessons((prev) => {
-            const locals = prev.filter((l) => !l.id.startsWith('sheet-'));
-            const prevSheetMap = new Map(
-              prev.filter((l) => l.id.startsWith('sheet-')).map((l) => [l.id, l])
-            );
-            const mergedSheets = sheetLessons.map((sl) => {
-              const old = prevSheetMap.get(sl.id);
-              if (!old) return sl;
-              const mergedSubtasks = sl.subtasks.map((st) => {
-                const prevSt = old.subtasks.find((os) => os.text === st.text);
-                return prevSt ? { ...st, done: prevSt.done } : st;
-              });
-
-              let resolvedStatus = sl.status;
-              if (old.sheetStatus !== undefined) {
-                resolvedStatus = sl.status !== old.sheetStatus ? sl.status : old.status;
-              } else {
-                resolvedStatus = sl.status === 'done' ? 'done' : old.status;
-              }
-
-              return {
-                ...sl,
-                subtasks: mergedSubtasks,
-                sheetStatus: sl.status,
-                status: resolvedStatus,
-                completedAt:
-                  resolvedStatus === 'done'
-                    ? old.completedAt || sl.completedAt || new Date().toISOString()
-                    : undefined,
-              };
+            const matchedOldIds = new Set<string>();
+            const mergedSheets = visibleSheetLessons.map((sl) => {
+              const old = prev.find(
+                (l) =>
+                  l.id === sl.id ||
+                  (sl.sheetRowId && (l.id === sl.sheetRowId || l.sheetRowId === sl.sheetRowId))
+              );
+              if (old) matchedOldIds.add(old.id);
+              return mergeSheetLessonWithLocal(sl, old);
             });
+
+            const locals = prev.filter(
+              (l) => !l.id.startsWith('sheet-') && !matchedOldIds.has(l.id)
+            );
             return [...locals, ...mergedSheets];
           });
         }
+
+        const visibleSheetExams = sheetExams.filter(
+          (ex) =>
+            !deletedExamIds.has(ex.attempt.id) &&
+            !(ex.attempt.sheetRowId && deletedExamIds.has(ex.attempt.sheetRowId))
+        );
 
         setExams((prev) => {
           const next: ExamsData = {};
           const subjectKeys: ExamSubjectKey[] = ['russian', 'math', 'physics', 'informatics'];
           for (const key of subjectKeys) {
             const curState = prev[key] || { attempts: [], goal: null };
-            const localAttempts = curState.attempts.filter(
-              (a) => a.source !== 'sheet' && !a.id.startsWith('sheet-ex-')
-            );
-            const incomingForSubj = sheetExams
+            const incomingForSubj = visibleSheetExams
               .filter((item) => item.subject === key)
               .map((item) => item.attempt);
-            if (localAttempts.length > 0 || incomingForSubj.length > 0 || curState.goal !== null) {
+            const matchedExamIds = new Set<string>();
+            const mergedIncoming = incomingForSubj.map((inc) => {
+              const old = curState.attempts.find(
+                (a) =>
+                  a.id === inc.id ||
+                  (inc.sheetRowId && (a.id === inc.sheetRowId || a.sheetRowId === inc.sheetRowId))
+              );
+              if (old) matchedExamIds.add(old.id);
+              return mergeSheetExamWithLocal(inc, old);
+            });
+
+            const localAttempts = curState.attempts.filter(
+              (a) =>
+                a.source !== 'sheet' &&
+                !a.id.startsWith('sheet-ex-') &&
+                !matchedExamIds.has(a.id)
+            );
+            if (localAttempts.length > 0 || mergedIncoming.length > 0 || curState.goal !== null) {
               next[key] = {
                 goal: curState.goal ?? null,
-                attempts: [...localAttempts, ...incomingForSubj],
+                attempts: [...localAttempts, ...mergedIncoming],
               };
             }
           }
@@ -1133,7 +1602,24 @@ export function usePlannerStore() {
         });
 
         setSheetsSyncError(null);
-        setProfile((prev) => ({ ...prev, sheetsLastSyncAt: Date.now() }));
+        const presentLessonKeys = new Set(
+          sheetLessons.flatMap((sl) => [sl.id, sl.sheetRowId].filter((x): x is string => Boolean(x)))
+        );
+        const presentExamKeys = new Set(
+          sheetExams.flatMap((ex) =>
+            [ex.attempt.id, ex.attempt.sheetRowId].filter((x): x is string => Boolean(x))
+          )
+        );
+        setProfile((prev) => ({
+          ...prev,
+          sheetsLastSyncAt: Date.now(),
+          deletedSheetLessonIds: (prev.deletedSheetLessonIds || []).filter((id) =>
+            presentLessonKeys.has(id)
+          ),
+          deletedSheetExamIds: (prev.deletedSheetExamIds || []).filter((id) =>
+            presentExamKeys.has(id)
+          ),
+        }));
         if (!silent) {
           const examMsg = sheetExams.length ? ` · пробников: ${sheetExams.length}` : '';
           showToast(`Синхронизировано уроков: ${sheetLessons.length}${examMsg}`, { type: 'success' });
@@ -1153,7 +1639,92 @@ export function usePlannerStore() {
         setIsSyncing(false);
       }
     },
-    [showToast]
+    [flushPendingSheetOps, showToast]
+  );
+
+  const pushAllToGoogleSheets = useCallback(
+    async (scriptUrlOverride?: string, csvUrlOverride?: string) => {
+      const curProfile = profileRef.current;
+      const scriptUrl = (
+        scriptUrlOverride !== undefined ? scriptUrlOverride : curProfile.sheetsAppsScriptUrl || ''
+      ).trim();
+      if (!scriptUrl) {
+        showToast('Сначала укажите ссылку Apps Script для таблицы', { type: 'warning' });
+        return;
+      }
+
+      const ops: SheetSyncOperation[] = [];
+      lessonsRef.current
+        .filter((l) => !l.isDemo)
+        .forEach((l) => ops.push(buildLessonSyncOp('upsert_lesson', l)));
+
+      (['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]).forEach((subj) => {
+        (examsRef.current[subj]?.attempts || []).forEach((att) =>
+          ops.push(buildExamSyncOp('upsert_exam', subj, att))
+        );
+      });
+
+      if (!ops.length && !pendingSheetOpsRef.current.length) {
+        showToast('Нет уроков или пробников для отправки', { type: 'info' });
+        return;
+      }
+
+      isSyncingRef.current = true;
+      setIsSyncing(true);
+      try {
+        if (pendingSheetOpsRef.current.length > 0) {
+          await flushPendingSheetOps(scriptUrl, csvUrlOverride);
+        }
+        if (ops.length > 0) {
+          const gid = extractSheetGid(
+            csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
+          );
+          await pushSheetBatchViaAppsScript(scriptUrl, gid, ops);
+          setLessons((prev) =>
+            prev.map((l) =>
+              l.isDemo
+                ? l
+                : {
+                    ...l,
+                    source: 'sheet',
+                    sheetRowId: l.sheetRowId || l.id,
+                    sheetStatus: l.status,
+                    sheetBaseline: extractLessonBaseline(l),
+                  }
+            )
+          );
+          setExams((prev) => {
+            const next: ExamsData = { ...prev };
+            for (const key of ['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]) {
+              const st = next[key];
+              if (!st) continue;
+              next[key] = {
+                ...st,
+                attempts: st.attempts.map((a) => ({
+                  ...a,
+                  source: 'sheet',
+                  sheetRowId: a.sheetRowId || a.id,
+                  sheetBaseline: extractExamBaseline(a),
+                })),
+              };
+            }
+            return next;
+          });
+        }
+        setSheetsSyncError(null);
+        setProfile((prev) => ({ ...prev, sheetsLastSyncAt: Date.now() }));
+        showToast(`Отправлено в Google Таблицу: ${ops.length}`, { type: 'success' });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Не удалось отправить данные в Google Таблицу';
+        setSheetsSyncError(msg);
+        showToast(msg, { type: 'error' });
+      } finally {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [flushPendingSheetOps, showToast]
   );
 
   // Google Drive folders & materials sync (link-only by default, with optional Apps Script / OAuth)
@@ -1474,20 +2045,45 @@ export function usePlannerStore() {
   // Exams operations
   const saveExamAttempt = useCallback(
     (subject: ExamSubjectKey, attempt: ExamAttempt, isEdit: boolean) => {
+      const existing = isEdit
+        ? (examsRef.current[subject]?.attempts || []).find((a) => a.id === attempt.id)
+        : undefined;
+      const snapBase = existing ? withExamBaselineSnapshot(existing) : undefined;
+      const savedAttempt: ExamAttempt = {
+        ...attempt,
+        source: snapBase?.source ?? attempt.source,
+        sheetRowId: snapBase?.sheetRowId ?? attempt.sheetRowId,
+        sheetBaseline: snapBase?.sheetBaseline ?? attempt.sheetBaseline,
+      };
       setExams((prev) => {
         const current = prev[subject] || { attempts: [], goal: null };
         const attempts = isEdit
-          ? current.attempts.map((a) => (a.id === attempt.id ? attempt : a))
-          : [...current.attempts, attempt];
+          ? current.attempts.map((a) => (a.id === attempt.id ? savedAttempt : a))
+          : [...current.attempts, savedAttempt];
         return { ...prev, [subject]: { ...current, attempts } };
       });
-      showToast(attempt.planned ? 'Пробник запланирован' : 'Результат сохранён', { type: 'success' });
+      enqueueSheetOps([buildExamSyncOp('upsert_exam', subject, savedAttempt)]);
+      showToast(savedAttempt.planned ? 'Пробник запланирован' : 'Результат сохранён', {
+        type: 'success',
+      });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const deleteExamAttempt = useCallback(
     (subject: ExamSubjectKey, id: string) => {
+      const target = (examsRef.current[subject]?.attempts || []).find((a) => a.id === id);
+      if (target && (target.source === 'sheet' || target.id.startsWith('sheet-ex-'))) {
+        const tracked = [target.id, target.sheetRowId].filter((x): x is string => Boolean(x));
+        if (tracked.length > 0) {
+          setProfile((prev) => ({
+            ...prev,
+            deletedSheetExamIds: Array.from(
+              new Set([...(prev.deletedSheetExamIds || []), ...tracked])
+            ).slice(-200),
+          }));
+        }
+      }
       setExams((prev) => {
         const current = prev[subject];
         if (!current) return prev;
@@ -1496,9 +2092,12 @@ export function usePlannerStore() {
           [subject]: { ...current, attempts: current.attempts.filter((a) => a.id !== id) },
         };
       });
+      if (target) {
+        enqueueSheetOps([buildExamSyncOp('delete_exam', subject, target)]);
+      }
       showToast('Пробник удалён', { type: 'info' });
     },
-    [showToast]
+    [enqueueSheetOps, showToast]
   );
 
   const setExamGoal = useCallback((subject: ExamSubjectKey, goal: number) => {
@@ -1782,7 +2381,6 @@ export function usePlannerStore() {
   );
 
   const didInitialSync = useRef(false);
-  const lastAutoSyncRef = useRef(0);
   useEffect(() => {
     if (profile.sheetsAutoSync === false) return;
     if (!didInitialSync.current) {
@@ -1808,7 +2406,12 @@ export function usePlannerStore() {
       if (document.visibilityState === 'visible') maybeSync();
     };
     const onPageShow = () => maybeSync();
-    const onOnline = () => maybeSync(true);
+    const onOnline = () => {
+      if (pendingSheetOpsRef.current.length > 0) {
+        void flushPendingSheetOps();
+      }
+      maybeSync(true);
+    };
     const onFocus = () => maybeSync();
     const onStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEYS.PROFILE) maybeSync(true);
@@ -1827,7 +2430,7 @@ export function usePlannerStore() {
       document.removeEventListener('visibilitychange', onVis);
       window.clearInterval(interval);
     };
-  }, [syncSheets, profile.sheetsAutoSync]);
+  }, [flushPendingSheetOps, syncSheets, profile.sheetsAutoSync]);
 
   // Auto-sync Google Drive folders on startup and periodically (works link-only or via Apps Script)
   const didInitialDriveSync = useRef(false);
@@ -1888,6 +2491,7 @@ export function usePlannerStore() {
     toasts,
     confettiKey,
     isSyncing,
+    pendingSheetOpsCount,
     sheetsSyncError,
     isDriveSyncing,
     driveSyncError,
@@ -1923,6 +2527,7 @@ export function usePlannerStore() {
     importLessonsMerge,
     importExamsMerge,
     syncSheets,
+    pushAllToGoogleSheets,
     syncDriveFolders,
     saveDriveAppsScriptUrl,
     connectAndSyncGoogleDrive,
