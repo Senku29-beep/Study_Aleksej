@@ -18,11 +18,23 @@ import type {
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.readonly'] as const;
 
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+function getDriveAuthInstance() {
+  try {
+    if (!firebaseConfig || typeof firebaseConfig !== 'object' || !('apiKey' in firebaseConfig) || !firebaseConfig.apiKey) {
+      return null;
+    }
+    const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+    return getAuth(app);
+  } catch {
+    return null;
+  }
+}
 
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
+function createDriveProvider() {
+  const provider = new GoogleAuthProvider();
+  SCOPES.forEach((scope) => provider.addScope(scope));
+  return provider;
+}
 
 // Strictly in-memory token cache (never stored in localStorage or sessionStorage)
 let isSigningIn = false;
@@ -32,28 +44,42 @@ export function initDriveAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void
 ) {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
+  const auth = getDriveAuthInstance();
+  if (!auth) {
+    onAuthFailure?.();
+    return () => {};
+  }
+  try {
+    return onAuthStateChanged(auth, (user: User | null) => {
+      if (user) {
+        if (cachedAccessToken) {
+          onAuthSuccess?.(user, cachedAccessToken);
+        } else if (!isSigningIn) {
+          cachedAccessToken = null;
+          onAuthFailure?.();
+        }
+      } else {
         cachedAccessToken = null;
         onAuthFailure?.();
       }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.();
-    }
-  });
+    });
+  } catch {
+    onAuthFailure?.();
+    return () => {};
+  }
 }
 
 export async function signInWithGoogleDrive(): Promise<{
   user: User;
   accessToken: string;
 }> {
+  const auth = getDriveAuthInstance();
+  if (!auth) {
+    throw new Error('Google вход недоступен в этом окружении — используйте публичные ссылки или Apps Script');
+  }
   isSigningIn = true;
   try {
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, createDriveProvider());
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Не удалось получить токен доступа Google Диска');
@@ -75,7 +101,10 @@ export function clearDriveAccessToken(): void {
 
 export async function logoutGoogleDrive(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  const auth = getDriveAuthInstance();
+  if (auth) {
+    await auth.signOut();
+  }
 }
 
 export function extractDriveFolderId(urlOrId: string): string | null {
@@ -91,8 +120,9 @@ export function extractDriveFolderId(urlOrId: string): string | null {
 
 export function guessSubjectFromText(text: string): SubjectKey | undefined {
   const low = text.toLowerCase();
-  if (/физик|physics|механик|термодин|электрод|оптик|квант|магн/.test(low)) return 'physics';
-  if (/информ|informat|питон|python|програм|алгоритм|егэ\s*27|логик|графы/.test(low))
+  if (/физик|physics|физ|механик|термодин|мкт|электро|оптик|квант|динамик|кинематик|магнетизм/.test(low))
+    return 'physics';
+  if (/информ|informatics|инф|python|питон|программ|алгоритм|excel|таблиц|графы|массив|комбинатор|логик|системы счисл/.test(low))
     return 'informatics';
   if (/матем|math|профил|алгебр|геометр|планиметр|стереометр|параметр|тригоном|логарифм|производн/.test(low))
     return 'math';
