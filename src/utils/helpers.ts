@@ -862,7 +862,7 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         id: stableId,
         source: 'sheet',
         sheetStatus: statusVal,
-        sheetRowId: explicitId || undefined,
+        sheetRowId: explicitId && occ === 1 ? explicitId : undefined,
         title,
         subjects,
         date: dateIso,
@@ -1059,7 +1059,7 @@ export function mapSheetExams(
         primary: planned ? 0 : primary,
         secondary: planned ? 0 : secondary,
         source: 'sheet',
-        sheetRowId: explicitId || undefined,
+        sheetRowId: explicitId && occ === 1 ? explicitId : undefined,
       },
     });
   });
