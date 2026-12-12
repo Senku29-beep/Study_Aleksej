@@ -201,18 +201,45 @@ function buildFreeWindowsFromBusyIntervals(
   return windows;
 }
 
+export interface FreeWindowsOptions {
+  includePast?: boolean;
+  todayIso?: string;
+  nowMin?: number;
+}
+
 /**
  * Computes free intervals for a specific ISO date considering both same-day
- * items and any blocks/lessons carrying over past 00:00 from previous days.
+ * items, any blocks/lessons carrying over past 00:00 from previous days, and
+ * (by default) already-elapsed time so past/completed slots never reopen as free windows.
  */
 export function computeFreeWindowsForDate(
   targetIso: string,
   allBlocks: WeeklyBlock[],
   allLessons: Lesson[] = [],
-  minWindowMin = 45
+  minWindowMin = 45,
+  options?: FreeWindowsOptions
 ): FreeWindowInterval[] {
-  const wd = weekdayIndexFromISO(targetIso);
   const intervals: { s: number; e: number }[] = [];
+
+  if (!options?.includePast) {
+    const now = new Date();
+    const today = options?.todayIso ?? todayISO();
+    if (targetIso < today) {
+      return [];
+    }
+    if (targetIso === today) {
+      const nowMin = options?.nowMin ?? now.getHours() * 60 + now.getMinutes();
+      const clampedNow = Math.max(SCHEDULE_DAY_START_MIN, Math.min(SCHEDULE_DAY_END_MIN, nowMin));
+      if (clampedNow >= SCHEDULE_DAY_END_MIN) {
+        return [];
+      }
+      if (clampedNow > SCHEDULE_DAY_START_MIN) {
+        intervals.push({ s: SCHEDULE_DAY_START_MIN, e: clampedNow });
+      }
+    }
+  }
+
+  const wd = weekdayIndexFromISO(targetIso);
 
   for (const bs of getBlockSlicesForWeekday(allBlocks, wd)) {
     intervals.push({ s: bs.startMin, e: bs.endMin });
@@ -431,6 +458,7 @@ export function buildSmartWindowPlan(params: {
   mistakes: MistakeItem[];
   dailyCapacityMinutes: number;
   startDateIso?: string;
+  nowMin?: number;
   subjectFilter?: ExamSubjectKey | '';
   spreadMode?: SmartSpreadMode;
 }): {
@@ -447,6 +475,7 @@ export function buildSmartWindowPlan(params: {
     mistakes,
     dailyCapacityMinutes,
     startDateIso = todayISO(),
+    nowMin,
     subjectFilter = '',
     spreadMode = 'even',
   } = params;
@@ -464,13 +493,14 @@ export function buildSmartWindowPlan(params: {
     );
     const scheduledMin = dayLessonSlices.reduce((s, ls) => s + (ls.endMin - ls.startMin), 0);
     const subjectsOnDay = new Set<SubjectKey>(dayLessons.flatMap((l) => l.subjects));
-    const windows = computeFreeWindowsForDate(iso, blocks, lessons, SCHEDULE_MIN_WINDOW).map(
-      (w) => ({
-        cursorMin: w.startMin,
-        endMin: w.endMin,
-        windowRange: `${minutesToHHMM(w.startMin)}–${formatWindowEndHHMM(w.endMin)}`,
-      })
-    );
+    const windows = computeFreeWindowsForDate(iso, blocks, lessons, SCHEDULE_MIN_WINDOW, {
+      todayIso: startDateIso,
+      nowMin,
+    }).map((w) => ({
+      cursorMin: w.startMin,
+      endMin: w.endMin,
+      windowRange: `${minutesToHHMM(w.startMin)}–${formatWindowEndHHMM(w.endMin)}`,
+    }));
     return {
       iso,
       wd,
