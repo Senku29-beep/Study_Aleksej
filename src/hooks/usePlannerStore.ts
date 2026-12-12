@@ -808,7 +808,6 @@ export function usePlannerStore() {
                 source: 'sheet',
                 sheetRowId: sid,
                 sheetStatus: l.status,
-                sheetBaseline: extractLessonBaseline(l),
               };
             })
           );
@@ -829,7 +828,6 @@ export function usePlannerStore() {
                     ...a,
                     source: 'sheet',
                     sheetRowId: sid,
-                    sheetBaseline: extractExamBaseline(a),
                   };
                 }),
               };
@@ -1485,7 +1483,12 @@ export function usePlannerStore() {
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
-        // Flush any pending local edits to the Google Sheet before pulling!
+        // Wait for any in-flight push before reading, then flush pending local edits first
+        if (isPushingSheetsRef.current) {
+          for (let w = 0; w < 30 && isPushingSheetsRef.current; w++) {
+            await new Promise((r) => window.setTimeout(r, 150));
+          }
+        }
         if (scriptUrl && pendingSheetOpsRef.current.length > 0) {
           if (flushTimerRef.current !== null) {
             window.clearTimeout(flushTimerRef.current);
@@ -1533,6 +1536,7 @@ export function usePlannerStore() {
 
         const deletedLessonIds = new Set(profileRef.current.deletedSheetLessonIds || []);
         const deletedExamIds = new Set(profileRef.current.deletedSheetExamIds || []);
+        const pendingIds = new Set(pendingSheetOpsRef.current.map((op) => op.syncId));
 
         if (hasMainSheetSource) {
           const visibleSheetLessons = sheetLessons.filter(
@@ -1544,13 +1548,22 @@ export function usePlannerStore() {
           setLessons((prev) => {
             const matchedOldIds = new Set<string>();
             const mergedSheets = visibleSheetLessons.map((sl) => {
-              const old = prev.find(
-                (l) =>
-                  l.id === sl.id ||
-                  (sl.sheetRowId && (l.id === sl.sheetRowId || l.sheetRowId === sl.sheetRowId))
-              );
+              const old =
+                (sl.sheetRowId
+                  ? prev.find(
+                      (l) =>
+                        !matchedOldIds.has(l.id) &&
+                        (l.sheetRowId === sl.sheetRowId || l.id === sl.sheetRowId)
+                    )
+                  : undefined) ||
+                prev.find((l) => !matchedOldIds.has(l.id) && l.id === sl.id);
               if (old) matchedOldIds.add(old.id);
-              return mergeSheetLessonWithLocal(sl, old);
+              const hasPendingOp = Boolean(
+                (old && (pendingIds.has(old.id) || (old.sheetRowId && pendingIds.has(old.sheetRowId)))) ||
+                  pendingIds.has(sl.id) ||
+                  (sl.sheetRowId && pendingIds.has(sl.sheetRowId))
+              );
+              return mergeSheetLessonWithLocal(sl, old, { hasPendingOp });
             });
 
             const locals = prev.filter(
@@ -1689,7 +1702,6 @@ export function usePlannerStore() {
                     source: 'sheet',
                     sheetRowId: l.sheetRowId || l.id,
                     sheetStatus: l.status,
-                    sheetBaseline: extractLessonBaseline(l),
                   }
             )
           );
@@ -1704,7 +1716,6 @@ export function usePlannerStore() {
                   ...a,
                   source: 'sheet',
                   sheetRowId: a.sheetRowId || a.id,
-                  sheetBaseline: extractExamBaseline(a),
                 })),
               };
             }
