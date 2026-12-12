@@ -697,6 +697,11 @@ export async function syncGoogleDriveViaAppsScript(
   if (!/^https:\/\/script\.google(usercontent)?\.com\//i.test(cleanUrl)) {
     throw new Error('Укажите ссылку вида https://script.google.com/macros/s/…/exec');
   }
+  if (/\/dev(\?|$)/i.test(cleanUrl)) {
+    throw new Error(
+      'Указана тестовая ссылка /dev. Выберите развёртывание со ссылкой на /exec.'
+    );
+  }
 
   const ids = sources
     .map((s) => extractDriveFolderId(s.url))
@@ -734,7 +739,22 @@ export async function syncGoogleDriveViaAppsScript(
   const query = ids.length ? `folders=${encodeURIComponent(ids.join(','))}&` : '';
   const finalUrl = `${cleanUrl}${sep}${query}t=${Date.now()}`;
 
-  const res = await fetch(finalUrl);
+  let res: Response;
+  try {
+    res = await fetch(finalUrl, {
+      cache: 'no-store',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        'Не удалось подключиться к Apps Script Диска (CORS / доступ). Проверьте ссылку /exec и «У кого есть доступ: Все».'
+      );
+    }
+    throw err;
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} при обращении к Apps Script`);
   }
