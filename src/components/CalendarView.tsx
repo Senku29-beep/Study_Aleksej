@@ -1042,7 +1042,7 @@ export function CalendarView({
                 <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                   {smartPlan.suggestions.length > 0
                     ? `Следующее: ${smartPlan.suggestions[0].dateLabel} ${smartPlan.suggestions[0].startTime} · ${smartPlan.suggestions[0].title}`
-                    : 'Анализирует слабые задания №1–27 из пробников и журнала ошибок'}
+                    : 'Анализирует слабые задания КИМ из пробников и журнала ошибок'}
                 </div>
               )}
             </div>
@@ -1231,8 +1231,9 @@ export function CalendarView({
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (!c.other && dragId) {
-                        onMoveLessonToDate(dragId, c.iso);
+                      const activeId = dragId || e.dataTransfer?.getData('text/plain') || '';
+                      if (!c.other && activeId) {
+                        onMoveLessonToDate(activeId, c.iso);
                       }
                       setDragId(null);
                       setDropDay(null);
@@ -1299,8 +1300,11 @@ export function CalendarView({
                                   ? `Продолжение со вчера: ${l.title}`
                                   : l.title
                               }
-                              onDragStart={() => {
-                                if (!item.isContinuation) setDragId(l.id);
+                              onDragStart={(e) => {
+                                if (!item.isContinuation) {
+                                  e.dataTransfer?.setData('text/plain', l.id);
+                                  setDragId(l.id);
+                                }
                               }}
                               onDragEnd={() => {
                                 setDragId(null);
@@ -1482,8 +1486,9 @@ export function CalendarView({
                             }}
                             onDrop={(e) => {
                               e.preventDefault();
-                              if (dragId) {
-                                onMoveLessonToDate(dragId, day.iso, undefined, null);
+                              const activeId = dragId || e.dataTransfer?.getData('text/plain') || '';
+                              if (activeId) {
+                                onMoveLessonToDate(activeId, day.iso, undefined, null);
                               }
                               setDragId(null);
                               setDropDay(null);
@@ -1500,7 +1505,10 @@ export function CalendarView({
                                 <div
                                   key={l.id}
                                   draggable
-                                  onDragStart={() => setDragId(l.id)}
+                                  onDragStart={(e) => {
+                                    e.dataTransfer?.setData('text/plain', l.id);
+                                    setDragId(l.id);
+                                  }}
                                   onDragEnd={() => {
                                     setDragId(null);
                                     setDropDay(null);
@@ -1618,7 +1626,8 @@ export function CalendarView({
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
-                          if (dragId) {
+                          const activeId = dragId || e.dataTransfer?.getData('text/plain') || '';
+                          if (activeId) {
                             const gridRect = gridBodyRef.current?.getBoundingClientRect();
                             if (gridRect) {
                               const snapped = Math.max(
@@ -1629,7 +1638,7 @@ export function CalendarView({
                                 )
                               );
                               onMoveLessonToDate(
-                                dragId,
+                                activeId,
                                 day.iso,
                                 undefined,
                                 minutesToHHMM(snapped)
@@ -1861,6 +1870,7 @@ export function CalendarView({
                                     return;
                                   }
                                   e.stopPropagation();
+                                  e.dataTransfer?.setData('text/plain', l.id);
                                   setDragId(l.id);
                                 }}
                                 onDragEnd={() => {
