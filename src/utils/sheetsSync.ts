@@ -418,10 +418,12 @@ export function validateAppsScriptUrl(scriptUrl: string): string {
 const APPS_SCRIPT_FETCH_HINT =
   'Не удалось подключиться к Google Apps Script (CORS / доступ). Проверьте в таблице: Расширения → Apps Script → Начать развёртывание → Новое развёртывание: ссылка оканчивается на /exec, «Выполнять от имени: Меня», «У кого есть доступ: Все».';
 
-export async function fetchGoogleSheetsRowsViaAppsScript(
+export const MIN_SAFE_SCRIPT_VERSION = 3;
+
+export async function fetchGoogleSheetsViaAppsScript(
   scriptUrl: string,
   gid?: string
-): Promise<string[][]> {
+): Promise<{ rows: string[][]; version?: number }> {
   const cleanUrl = validateAppsScriptUrl(scriptUrl);
 
   // Prefer server-side proxy when available
@@ -434,11 +436,19 @@ export async function fetchGoogleSheetsRowsViaAppsScript(
     if (proxyRes.status !== 404 && proxyRes.status !== 405) {
       const text = await proxyRes.text();
       if (!text.trim().startsWith('<')) {
-        const payload = JSON.parse(text) as { ok?: boolean; rows?: string[][]; error?: string };
+        const payload = JSON.parse(text) as {
+          ok?: boolean;
+          rows?: string[][];
+          version?: number;
+          error?: string;
+        };
         if (!proxyRes.ok || payload.error) {
           throw new Error(payload.error || `HTTP ${proxyRes.status}`);
         }
-        return Array.isArray(payload.rows) ? payload.rows : [];
+        return {
+          rows: Array.isArray(payload.rows) ? payload.rows : [],
+          version: typeof payload.version === 'number' ? payload.version : undefined,
+        };
       }
     }
   } catch (proxyErr) {
@@ -477,16 +487,32 @@ export async function fetchGoogleSheetsRowsViaAppsScript(
       'Скрипт вернул HTML вместо JSON — проверьте, что в развёртывании выбрано «Доступ: Все».'
     );
   }
-  const payload = JSON.parse(text) as { ok?: boolean; rows?: string[][]; error?: string };
+  const payload = JSON.parse(text) as {
+    ok?: boolean;
+    rows?: string[][];
+    version?: number;
+    error?: string;
+  };
   if (payload.error) throw new Error(payload.error);
-  return Array.isArray(payload.rows) ? payload.rows : [];
+  return {
+    rows: Array.isArray(payload.rows) ? payload.rows : [],
+    version: typeof payload.version === 'number' ? payload.version : undefined,
+  };
+}
+
+export async function fetchGoogleSheetsRowsViaAppsScript(
+  scriptUrl: string,
+  gid?: string
+): Promise<string[][]> {
+  const { rows } = await fetchGoogleSheetsViaAppsScript(scriptUrl, gid);
+  return rows;
 }
 
 export async function pushSheetBatchViaAppsScript(
   scriptUrl: string,
   gid: string | undefined,
   operations: SheetSyncOperation[]
-): Promise<{ applied: number }> {
+): Promise<{ applied: number; version?: number; removed?: number }> {
   if (!operations.length) return { applied: 0 };
   const cleanUrl = validateAppsScriptUrl(scriptUrl);
   const bodyPayload = { action: 'sync_batch', gid: gid || '', operations };
@@ -500,11 +526,21 @@ export async function pushSheetBatchViaAppsScript(
     if (proxyRes.status !== 404 && proxyRes.status !== 405) {
       const text = await proxyRes.text();
       if (!text.trim().startsWith('<')) {
-        const payload = JSON.parse(text) as { ok?: boolean; applied?: number; error?: string };
+        const payload = JSON.parse(text) as {
+          ok?: boolean;
+          applied?: number;
+          version?: number;
+          removed?: number;
+          error?: string;
+        };
         if (!proxyRes.ok || payload.error) {
           throw new Error(payload.error || `HTTP ${proxyRes.status}`);
         }
-        return { applied: payload.applied ?? operations.length };
+        return {
+          applied: payload.applied ?? operations.length,
+          version: typeof payload.version === 'number' ? payload.version : undefined,
+          removed: typeof payload.removed === 'number' ? payload.removed : undefined,
+        };
       }
     }
   } catch (proxyErr) {
@@ -544,13 +580,25 @@ export async function pushSheetBatchViaAppsScript(
       'Apps Script вернул HTML вместо JSON — проверьте права «Кто имеет доступ: Все» в развёртывании.'
     );
   }
-  const json = JSON.parse(text) as { ok?: boolean; applied?: number; error?: string };
+  const json = JSON.parse(text) as {
+    ok?: boolean;
+    applied?: number;
+    version?: number;
+    removed?: number;
+    error?: string;
+  };
   if (json.error) throw new Error(json.error);
-  return { applied: json.applied ?? operations.length };
+  return {
+    applied: json.applied ?? operations.length,
+    version: typeof json.version === 'number' ? json.version : undefined,
+    removed: typeof json.removed === 'number' ? json.removed : undefined,
+  };
 }
 
 export function buildSheetsAppsScriptCode(): string {
-  return String.raw`const DEFAULT_HEADERS = [
+  return String.raw`const SCRIPT_VERSION = 3;
+
+const DEFAULT_HEADERS = [
   'Тип', 'Дата', 'Время начала', 'Длительность (мин)', 'Статус',
   'Предмет', 'Название', 'Платформа', 'Приоритет',
   'Первичный балл', 'Вторичный балл', 'Баллы по заданиям',
@@ -704,6 +752,23 @@ function norm(s) {
     .toLowerCase();
 }
 
+function normSubjectKey(s) {
+  var raw = norm(s);
+  if (!raw) return '';
+  var tokens = raw.split(/[,;/|&\s]+/);
+  var keys = [];
+  function add(k) {
+    if (keys.indexOf(k) === -1) keys.push(k);
+  }
+  if (raw.indexOf('физ') !== -1 || tokens.indexOf('физ') !== -1 || raw.indexOf('phys') !== -1) add('physics');
+  if (raw.indexOf('инф') !== -1 || tokens.indexOf('инф') !== -1 || raw.indexOf('inform') !== -1) add('informatics');
+  if (raw.indexOf('матем') !== -1 || tokens.indexOf('мат') !== -1 || raw.indexOf('math') !== -1) add('math');
+  if (raw.indexOf('рус') !== -1 || tokens.indexOf('рус') !== -1 || raw.indexOf('russ') !== -1) add('russian');
+  if (!keys.length) return raw;
+  keys.sort();
+  return keys.join(',');
+}
+
 function normDate(s) {
   var t = String(s || '').replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return '';
@@ -727,31 +792,71 @@ function normDate(s) {
   return t.toLowerCase();
 }
 
-function findMatchingRowNumber(sheet, cols, op, claimed) {
+function isDoneRow(cols, dispRow) {
+  var statusVal = cols.status >= 0 ? String(dispRow[cols.status] || '').toLowerCase() : '';
+  var doneRaw = cols.done >= 0 ? String(dispRow[cols.done] || '').replace(/\s+/g, '').toLowerCase() : '';
+  var statusDone = /выполн|готов|сдел|сдано|done|complete|✓|√/i.test(statusVal);
+  var doneFlag = doneRaw === 'true' || doneRaw === '100%' || doneRaw === '1' || doneRaw === 'да' || doneRaw === 'yes' || doneRaw === '✓' || doneRaw === '✔';
+  return statusDone || doneFlag;
+}
+
+function isNonEmptyCell(v) {
+  var s = String(v == null ? '' : v).trim();
+  return s !== '' && s !== '—' && s !== '-';
+}
+
+function scoreRow(cols, dispRow) {
+  return (
+    (cols.id >= 0 && isNonEmptyCell(dispRow[cols.id]) ? 8 : 0) +
+    (isDoneRow(cols, dispRow) ? 4 : 0) +
+    (cols.startTime >= 0 && isNonEmptyCell(dispRow[cols.startTime]) ? 2 : 0) +
+    (cols.duration >= 0 && isNonEmptyCell(dispRow[cols.duration]) ? 1 : 0) +
+    (cols.notes >= 0 && isNonEmptyCell(dispRow[cols.notes]) ? 1 : 0) +
+    (cols.subtasks >= 0 && isNonEmptyCell(dispRow[cols.subtasks]) ? 1 : 0)
+  );
+}
+
+function loadSheetCache(sheet, cols) {
   var lastRow = sheet.getLastRow();
-  if (lastRow < 2) return -1;
-  var values = sheet.getRange(2, 1, lastRow - 1, cols.totalCols).getDisplayValues();
+  var count = Math.max(0, lastRow - 1);
+  if (count === 0) {
+    return { values: [], display: [], validations: [], initialRows: 0, dirty: false };
+  }
+  var range = sheet.getRange(2, 1, count, cols.totalCols);
+  return {
+    values: range.getValues(),
+    display: range.getDisplayValues(),
+    validations: range.getDataValidations(),
+    initialRows: count,
+    dirty: false
+  };
+}
+
+function findMatchInCache(cache, cols, op, claimed) {
+  var display = cache.display;
+  if (!display.length) return -1;
+
   var targetId = String(op.syncId || '').trim();
   var targetTitle = norm(op.matchTitle || (op.row && op.row.title));
   var targetDate = normDate(op.matchDate || (op.row && op.row.date));
+  var targetSubj = cols.subject >= 0 && op.row && op.row.subject ? normSubjectKey(op.row.subject) : '';
   var isExamOp = op.op === 'upsert_exam' || op.op === 'delete_exam';
   var isUpsert = op.op === 'upsert_lesson' || op.op === 'upsert_exam';
 
   // 1. Exact ID match
   if (cols.id >= 0 && targetId) {
-    for (var i = 0; i < values.length; i++) {
-      if (String(values[i][cols.id] || '').trim() === targetId) {
-        return i + 2;
+    for (var i = 0; i < display.length; i++) {
+      if (String(display[i][cols.id] || '').trim() === targetId) {
+        return i;
       }
     }
   }
 
   // 2. Match by Title + normalized Date (+ Type), skipping rows owned by another ID
   if (cols.title >= 0 && targetTitle) {
-    for (var j = 0; j < values.length; j++) {
-      var rn = j + 2;
-      if (claimed && claimed[rn]) continue;
-      var row = values[j];
+    for (var j = 0; j < display.length; j++) {
+      if (claimed[j]) continue;
+      var row = display[j];
       var existingRowId = cols.id >= 0 ? String(row[cols.id] || '').trim() : '';
       if (existingRowId && targetId && existingRowId !== targetId) continue;
 
@@ -762,17 +867,16 @@ function findMatchingRowNumber(sheet, cols, op, claimed) {
       var rowTitle = norm(row[cols.title]);
       var rowDate = cols.date >= 0 ? normDate(row[cols.date]) : '';
       if (rowTitle === targetTitle && (!targetDate || !rowDate || rowDate === targetDate)) {
-        return rn;
+        return j;
       }
     }
 
     // 3. Unique ID-less row with the same title
-    var titleOnlyMatch = -1;
+    var titleOnlyIdx = -1;
     var titleOnlyCount = 0;
-    for (var k = 0; k < values.length; k++) {
-      var rn2 = k + 2;
-      if (claimed && claimed[rn2]) continue;
-      var r2 = values[k];
+    for (var k = 0; k < display.length; k++) {
+      if (claimed[k]) continue;
+      var r2 = display[k];
       var id2 = cols.id >= 0 ? String(r2[cols.id] || '').trim() : '';
       if (id2) continue;
 
@@ -781,28 +885,26 @@ function findMatchingRowNumber(sheet, cols, op, claimed) {
       if (isExam2 !== isExamOp) continue;
 
       if (norm(r2[cols.title]) === targetTitle) {
-        titleOnlyMatch = rn2;
+        titleOnlyIdx = k;
         titleOnlyCount++;
       }
     }
     if (titleOnlyCount === 1) {
-      return titleOnlyMatch;
+      return titleOnlyIdx;
     }
 
-    // 4. Duplicate guard on upsert: if an unclaimed row already has exact same title + date + type (+ subject when both present), reuse it
+    // 4. Duplicate guard on upsert: reuse unclaimed row with same title + date + type + canonical subject (even if IDs differ)
     if (isUpsert && targetDate) {
-      var targetSubj = cols.subject >= 0 && op.row && op.row.subject ? norm(op.row.subject) : '';
-      for (var m = 0; m < values.length; m++) {
-        var rn3 = m + 2;
-        if (claimed && claimed[rn3]) continue;
-        var r3 = values[m];
+      for (var m = 0; m < display.length; m++) {
+        if (claimed[m]) continue;
+        var r3 = display[m];
         var type3 = cols.type >= 0 ? norm(r3[cols.type]) : '';
         var isExam3 = /пробник|ким|exam|mock/.test(type3);
         if (isExam3 !== isExamOp) continue;
-        var subj3 = cols.subject >= 0 ? norm(r3[cols.subject]) : '';
+        var subj3 = cols.subject >= 0 ? normSubjectKey(r3[cols.subject]) : '';
         if (targetSubj && subj3 && targetSubj !== subj3) continue;
         if (norm(r3[cols.title]) === targetTitle && cols.date >= 0 && normDate(r3[cols.date]) === targetDate) {
-          return rn3;
+          return m;
         }
       }
     }
@@ -810,55 +912,23 @@ function findMatchingRowNumber(sheet, cols, op, claimed) {
   return -1;
 }
 
-function dedupeSheetRows(sheet, cols) {
-  var lastRow = sheet.getLastRow();
-  if (lastRow < 3 || cols.title < 0) return 0;
-  var values = sheet.getRange(2, 1, lastRow - 1, cols.totalCols).getDisplayValues();
-  var groups = {};
-  for (var i = 0; i < values.length; i++) {
-    var row = values[i];
-    var title = norm(row[cols.title]);
-    if (!title) continue;
-    var rowType = cols.type >= 0 ? norm(row[cols.type]) : '';
-    var isExam = /пробник|ким|exam|mock/.test(rowType) ? 'E' : 'L';
-    var d = cols.date >= 0 ? normDate(row[cols.date]) : '';
-    var subj = cols.subject >= 0 ? norm(row[cols.subject]) : '';
-    var key = isExam + '|' + title + '|' + d + '|' + subj;
-    var statusDone = cols.status >= 0 && /выполн|готов|сдел|done/i.test(String(row[cols.status] || ''));
-    var doneRaw = cols.done >= 0 ? String(row[cols.done] || '').replace(/\s+/g, '').toLowerCase() : '';
-    var doneFlag = doneRaw === 'true' || doneRaw === '100%' || doneRaw === '1' || doneRaw === 'да' || doneRaw === 'yes' || doneRaw === '✓' || doneRaw === '✔';
-    var score =
-      (cols.id >= 0 && String(row[cols.id] || '').trim() ? 8 : 0) +
-      (statusDone || doneFlag ? 4 : 0) +
-      (cols.startTime >= 0 && String(row[cols.startTime] || '').trim() ? 2 : 0) +
-      (cols.duration >= 0 && String(row[cols.duration] || '').trim() ? 1 : 0) +
-      (cols.notes >= 0 && String(row[cols.notes] || '').trim() ? 1 : 0);
-    if (!groups[key]) groups[key] = [];
-    groups[key].push({ rowNum: i + 2, score: score });
+function applyRowToCache(cache, cols, idx, dataObj) {
+  var existing;
+  var display;
+  var validations;
+  if (idx < cache.values.length) {
+    existing = cache.values[idx].slice();
+    display = cache.display[idx].slice();
+    validations = cache.validations[idx] || [];
+  } else {
+    existing = new Array(cols.totalCols).fill('');
+    display = new Array(cols.totalCols).fill('');
+    validations = [];
+    cache.values.push(existing);
+    cache.display.push(display);
+    cache.validations.push(validations);
+    idx = cache.values.length - 1;
   }
-  var toDelete = [];
-  var keys = Object.keys(groups);
-  for (var k = 0; k < keys.length; k++) {
-    var arr = groups[keys[k]];
-    if (arr.length <= 1) continue;
-    arr.sort(function(a, b) { return b.score - a.score || a.rowNum - b.rowNum; });
-    for (var j = 1; j < arr.length; j++) {
-      toDelete.push(arr[j].rowNum);
-    }
-  }
-  toDelete.sort(function(a, b) { return b - a; });
-  for (var x = 0; x < toDelete.length; x++) {
-    sheet.deleteRow(toDelete[x]);
-  }
-  return toDelete.length;
-}
-
-function writeRowData(sheet, cols, rowNum, dataObj) {
-  var rowRange = sheet.getRange(rowNum, 1, 1, cols.totalCols);
-  var exists = rowNum <= sheet.getLastRow();
-  var existing = exists ? rowRange.getValues()[0] : new Array(cols.totalCols).fill('');
-  var display = exists ? rowRange.getDisplayValues()[0] : new Array(cols.totalCols).fill('');
-  var validations = rowRange.getDataValidations()[0];
 
   var keys = Object.keys(dataObj);
   for (var i = 0; i < keys.length; i++) {
@@ -870,19 +940,134 @@ function writeRowData(sheet, cols, rowNum, dataObj) {
         continue;
       }
       var rule = validations[colIdx];
-      var isCheckbox = (rule && rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX) ||
+      var isCheckbox =
+        (rule && rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX) ||
         typeof existing[colIdx] === 'boolean';
       if (isCheckbox && (k === 'done' || k === 'status')) {
-        existing[colIdx] = k === 'done' ? val === '100%' : norm(val) === 'выполнено';
+        var boolVal = k === 'done' ? val === '100%' : norm(val) === 'выполнено';
+        existing[colIdx] = boolVal;
+        display[colIdx] = boolVal ? 'TRUE' : 'FALSE';
         continue;
       }
       existing[colIdx] = val;
-      if (TEXT_COLUMNS.indexOf(k) !== -1) {
-        sheet.getRange(rowNum, colIdx + 1).setNumberFormat('@');
-      }
+      display[colIdx] = val;
     }
   }
-  rowRange.setValues([existing]);
+  cache.values[idx] = existing;
+  cache.display[idx] = display;
+  cache.dirty = true;
+}
+
+function flushCacheToSheet(sheet, cols, cache) {
+  if (!cache.dirty) return;
+  var newCount = cache.values.length;
+  var oldCount = cache.initialRows;
+
+  if (newCount > 0) {
+    sheet.getRange(2, 1, newCount, cols.totalCols).setValues(cache.values);
+    // Keep ID and startTime as plain text so Sheets never mangles them
+    if (cols.id >= 0) {
+      sheet.getRange(2, cols.id + 1, newCount, 1).setNumberFormat('@');
+    }
+    if (cols.startTime >= 0) {
+      sheet.getRange(2, cols.startTime + 1, newCount, 1).setNumberFormat('@');
+    }
+  }
+  if (oldCount > newCount) {
+    sheet.deleteRows(2 + newCount, oldCount - newCount);
+  }
+  cache.initialRows = newCount;
+  cache.dirty = false;
+}
+
+function dedupeCacheRows(cache, cols) {
+  if (cache.values.length < 2 || cols.title < 0) {
+    return { removed: 0, remaining: cache.values.length };
+  }
+
+  var groups = {};
+  var orderKeys = [];
+  var keptIndices = [];
+
+  for (var i = 0; i < cache.display.length; i++) {
+    var dRow = cache.display[i];
+    var title = norm(dRow[cols.title]);
+    if (!title) {
+      var rawKey = '__empty_' + i;
+      groups[rawKey] = [{ idx: i, score: 0 }];
+      orderKeys.push(rawKey);
+      continue;
+    }
+    var rowType = cols.type >= 0 ? norm(dRow[cols.type]) : '';
+    var isExam = /пробник|ким|exam|mock/.test(rowType) ? 'E' : 'L';
+    var d = cols.date >= 0 ? normDate(dRow[cols.date]) : '';
+    var subj = cols.subject >= 0 ? normSubjectKey(dRow[cols.subject]) : '';
+    var key = isExam + '|' + title + '|' + d + '|' + subj;
+    var entry = { idx: i, score: scoreRow(cols, dRow) };
+    if (!groups[key]) {
+      groups[key] = [entry];
+      orderKeys.push(key);
+    } else {
+      groups[key].push(entry);
+    }
+  }
+
+  var newValues = [];
+  var newDisplay = [];
+  var newValidations = [];
+  var removed = 0;
+
+  for (var k = 0; k < orderKeys.length; k++) {
+    var arr = groups[orderKeys[k]];
+    arr.sort(function(a, b) { return b.score - a.score || a.idx - b.idx; });
+    var bestIdx = arr[0].idx;
+    var mergedVal = cache.values[bestIdx].slice();
+    var mergedDisp = cache.display[bestIdx].slice();
+    var mergedValid = cache.validations[bestIdx] || [];
+    var anyDone = isDoneRow(cols, mergedDisp);
+
+    for (var j = 1; j < arr.length; j++) {
+      var otherIdx = arr[j].idx;
+      var otherVal = cache.values[otherIdx];
+      var otherDisp = cache.display[otherIdx];
+      if (isDoneRow(cols, otherDisp)) anyDone = true;
+      for (var c = 0; c < cols.totalCols; c++) {
+        if (!isNonEmptyCell(mergedDisp[c]) && isNonEmptyCell(otherDisp[c])) {
+          mergedVal[c] = otherVal[c];
+          mergedDisp[c] = otherDisp[c];
+        }
+      }
+      removed++;
+    }
+
+    if (anyDone && !isDoneRow(cols, mergedDisp)) {
+      if (cols.status >= 0) {
+        var stRule = mergedValid[cols.status];
+        var stIsCheckbox = (stRule && stRule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX) || typeof mergedVal[cols.status] === 'boolean';
+        mergedVal[cols.status] = stIsCheckbox ? true : 'Выполнено';
+        mergedDisp[cols.status] = stIsCheckbox ? 'TRUE' : 'Выполнено';
+      }
+      if (cols.done >= 0) {
+        var dnRule = mergedValid[cols.done];
+        var dnIsCheckbox = (dnRule && dnRule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX) || typeof mergedVal[cols.done] === 'boolean';
+        mergedVal[cols.done] = dnIsCheckbox ? true : '100%';
+        mergedDisp[cols.done] = dnIsCheckbox ? 'TRUE' : '100%';
+      }
+    }
+
+    newValues.push(mergedVal);
+    newDisplay.push(mergedDisp);
+    newValidations.push(mergedValid);
+    keptIndices.push(bestIdx);
+  }
+
+  if (removed > 0) {
+    cache.values = newValues;
+    cache.display = newDisplay;
+    cache.validations = newValidations;
+    cache.dirty = true;
+  }
+  return { removed: removed, remaining: newValues.length };
 }
 
 function doGet(e) {
@@ -891,23 +1076,25 @@ function doGet(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = resolveTargetSheet(ss, gid);
     var rows = sheet.getDataRange().getDisplayValues();
-    return jsonResponse({ ok: true, rows: rows, updatedAt: Date.now() });
+    return jsonResponse({ ok: true, rows: rows, version: SCRIPT_VERSION, updatedAt: Date.now() });
   } catch (err) {
-    return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+    return jsonResponse({ ok: false, version: SCRIPT_VERSION, error: err && err.message ? err.message : String(err) });
   }
 }
 
 function doPost(e) {
   var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  lock.waitLock(20000);
   try {
     var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var body = JSON.parse(raw);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = resolveTargetSheet(ss, body.gid);
     var cols = buildColumnMap(sheet);
+    var cache = loadSheetCache(sheet, cols);
     var ops = Array.isArray(body.operations) ? body.operations : [];
     var applied = 0;
+    var removed = 0;
     var claimed = {};
 
     for (var i = 0; i < ops.length; i++) {
@@ -915,32 +1102,43 @@ function doPost(e) {
       if (!op || !op.op) continue;
 
       if (op.op === 'dedupe_rows') {
-        applied += dedupeSheetRows(sheet, cols);
+        var dRes = dedupeCacheRows(cache, cols);
+        removed += dRes.removed;
+        applied += dRes.removed;
         claimed = {};
         continue;
       }
 
-      var rowNum = findMatchingRowNumber(sheet, cols, op, claimed);
+      var idx = findMatchInCache(cache, cols, op, claimed);
 
       if (op.op === 'delete_lesson' || op.op === 'delete_exam') {
-        if (rowNum >= 2) {
-          sheet.deleteRow(rowNum);
+        if (idx >= 0) {
+          cache.values.splice(idx, 1);
+          cache.display.splice(idx, 1);
+          cache.validations.splice(idx, 1);
+          cache.dirty = true;
           claimed = {};
           applied++;
         }
       } else if (op.op === 'upsert_lesson' || op.op === 'upsert_exam') {
-        if (rowNum < 2) {
-          rowNum = Math.max(2, sheet.getLastRow() + 1);
-        }
-        claimed[rowNum] = true;
-        writeRowData(sheet, cols, rowNum, op.row || {});
+        var targetIdx = idx >= 0 ? idx : cache.values.length;
+        claimed[targetIdx] = true;
+        applyRowToCache(cache, cols, targetIdx, op.row || {});
         applied++;
       }
     }
 
-    return jsonResponse({ ok: true, applied: applied, updatedAt: Date.now() });
+    flushCacheToSheet(sheet, cols, cache);
+
+    return jsonResponse({
+      ok: true,
+      applied: applied,
+      removed: removed,
+      version: SCRIPT_VERSION,
+      updatedAt: Date.now()
+    });
   } catch (err) {
-    return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+    return jsonResponse({ ok: false, version: SCRIPT_VERSION, error: err && err.message ? err.message : String(err) });
   } finally {
     lock.releaseLock();
   }
