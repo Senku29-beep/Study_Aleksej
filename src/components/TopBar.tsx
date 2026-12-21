@@ -12,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { FocusState, NavTab } from '../types/planner';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -188,6 +189,8 @@ export function TopBar({
           >
             <HelpCircle className="h-4 w-4" />
           </button>
+
+          <PWAInstallButton variant="topbar" />
 
           <button
             type="button"
