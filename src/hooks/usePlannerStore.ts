@@ -1669,6 +1669,7 @@ export function usePlannerStore() {
         let sheetLessons: Lesson[] = [];
         let sheetExams: MappedSheetExam[] = [];
         let hasMainSheetSource = false;
+        let readViaAppsScript = false;
 
         if (scriptUrl) {
           try {
@@ -1690,6 +1691,7 @@ export function usePlannerStore() {
             sheetLessons = mapSheetRows(rows);
             sheetExams = mapSheetExams(rows);
             hasMainSheetSource = true;
+            readViaAppsScript = true;
           } catch (scriptErr) {
             if (!url) throw scriptErr;
             console.warn('Apps Script sheet read failed, falling back to CSV:', scriptErr);
@@ -1814,7 +1816,13 @@ export function usePlannerStore() {
                   pendingIds.has(sl.id) ||
                   (sl.sheetRowId && pendingIds.has(sl.sheetRowId))
               );
-              return mergeSheetLessonWithLocal(sl, old, { hasPendingOp });
+              const readViaCsvFallback = Boolean(scriptUrl && !readViaAppsScript);
+              const preferLocalDone =
+                hasPendingOp ||
+                readViaCsvFallback ||
+                sheetsScriptVersionOutdatedRef.current ||
+                Boolean(old && old.sheetRowId && sl.sheetRowId && old.sheetRowId !== sl.sheetRowId);
+              return mergeSheetLessonWithLocal(sl, old, { hasPendingOp, preferLocalDone });
             });
 
             // Collapse any remaining exact duplicate between unmatched locals and mergedSheets
