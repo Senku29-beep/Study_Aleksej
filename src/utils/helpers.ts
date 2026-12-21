@@ -730,7 +730,11 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         link: findCol(['ссылка', 'видео', 'url', 'link']),
         subtasks: findCol(['подзадач', 'чек-лист', 'чеклист', 'пункт', 'subtask']),
         files: findCol(['файл', 'материал', 'конспект', 'file', 'material']),
-        done: findCol(['выполн', 'прогресс', 'done', 'progress', '%']),
+        done: header.findIndex(
+          (h) =>
+            !h.includes('дата') &&
+            ['выполн', 'прогресс', 'done', 'progress', '%'].some((kw) => h === kw || h.includes(kw))
+        ),
         notes: findCol(['заметк', 'коммент', 'примечан', 'описание', 'note', 'comment']),
         priority: findCol(['приоритет', 'важн', 'priority']),
         primaryScore: findCol(['первичн']),
@@ -812,16 +816,22 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
       const title = getCell(cols, colIdx.title);
       if (!title || title.startsWith('#') || /^подсказка:/i.test(title)) return null;
 
-      const doneRaw = getCell(cols, colIdx.done).toLowerCase();
-      const donePct = /^\d+%?$/.test(doneRaw)
-        ? Math.min(100, parseInt(doneRaw, 10))
-        : ['да', 'yes', 'true', '1', 'выполнено', 'готово', '+'].includes(doneRaw)
+      const doneRaw = getCell(cols, colIdx.done).toLowerCase().replace(/\s+/g, '');
+      const doneNumMatch = doneRaw.match(/^(\d+(?:[.,]\d+)?)%?$/);
+      const donePct = doneNumMatch
+        ? Math.min(100, parseFloat(doneNumMatch[1].replace(',', '.')))
+        : ['да', 'yes', 'true', '1', 'выполнено', 'выполнен', 'готово', 'сделано', 'сдано', '+'].includes(
+              doneRaw
+            )
           ? 100
           : 0;
 
-      const statusStr = getCell(cols, colIdx.status).toLowerCase();
+      const statusStr = getCell(cols, colIdx.status).toLowerCase().trim();
       const isDone =
-        ['выполнено', 'готово', 'сделано', 'done', 'complete', '✓', 'да', 'true', '1', '+'].includes(statusStr) ||
+        ['выполнено', 'выполнен', 'выполнена', 'готово', 'сделано', 'сдано', 'done', 'complete', 'completed', '✓', '√', 'да', 'yes', 'true', '1', '+'].includes(
+          statusStr
+        ) ||
+        /^(?:[✓√]\s*)?(?:выполн|готов|сделан|done|complete)/iu.test(statusStr) ||
         donePct >= 100;
 
       const subjects = parseSubjectsListFromCell(getCell(cols, colIdx.subject));
