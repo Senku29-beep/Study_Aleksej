@@ -392,7 +392,7 @@ async function startServer() {
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload),
           redirect: 'follow',
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(45000),
         });
       } else {
         const gid = typeof req.body?.gid === 'string' ? req.body.gid.trim() : '';
