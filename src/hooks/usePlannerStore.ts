@@ -520,6 +520,7 @@ export function usePlannerStore() {
   examsRef.current = exams;
   const isSyncingRef = useRef(false);
   const isPushingSheetsRef = useRef(false);
+  const inFlightPushIdsRef = useRef<Set<string>>(new Set());
   const pendingSheetOpsRef = useRef<SheetSyncOperation[]>(loadPendingSheetOps());
   const flushTimerRef = useRef<number | null>(null);
   const lastAutoSyncRef = useRef(0);
@@ -798,6 +799,7 @@ export function usePlannerStore() {
 
       isPushingSheetsRef.current = true;
       const snapshot = batch.slice();
+      snapshot.forEach((op) => inFlightPushIdsRef.current.add(op.syncId));
       const remainingAtStart: SheetSyncOperation[] = [];
       pendingSheetOpsRef.current = remainingAtStart;
       savePendingSheetOps(remainingAtStart);
@@ -809,6 +811,15 @@ export function usePlannerStore() {
         );
         const { applied } = await pushSheetBatchViaAppsScript(scriptUrl, gid, snapshot);
         lastAutoSyncRef.current = Date.now();
+
+        const hasUpsertOps = snapshot.some(
+          (op) => op.op === 'upsert_lesson' || op.op === 'upsert_exam'
+        );
+        if (hasUpsertOps && applied === 0) {
+          throw new Error(
+            'Apps Script не применил изменения в таблице. Обновите код Apps Script из настроек и создайте новое развёртывание.'
+          );
+        }
 
         const pushedLessonIds = new Set(
           snapshot.filter((op) => op.op === 'upsert_lesson').map((op) => op.syncId)
@@ -832,7 +843,6 @@ export function usePlannerStore() {
                 ...l,
                 source: 'sheet',
                 sheetRowId: sid,
-                sheetStatus: l.status,
               };
             })
           );
@@ -889,6 +899,7 @@ export function usePlannerStore() {
         setSheetsSyncError(msg);
         return 0;
       } finally {
+        snapshot.forEach((op) => inFlightPushIdsRef.current.delete(op.syncId));
         isPushingSheetsRef.current = false;
       }
     },
@@ -1580,7 +1591,10 @@ export function usePlannerStore() {
 
         const deletedLessonIds = new Set(profileRef.current.deletedSheetLessonIds || []);
         const deletedExamIds = new Set(profileRef.current.deletedSheetExamIds || []);
-        const pendingIds = new Set(pendingSheetOpsRef.current.map((op) => op.syncId));
+        const pendingIds = new Set([
+          ...pendingSheetOpsRef.current.map((op) => op.syncId),
+          ...inFlightPushIdsRef.current,
+        ]);
 
         if (hasMainSheetSource) {
           const visibleSheetLessons = sheetLessons.filter(
@@ -1618,7 +1632,7 @@ export function usePlannerStore() {
                   (l) =>
                     !matchedOldIds.has(l.id) &&
                     (l.source === 'sheet' || Boolean(l.sheetRowId)) &&
-                    l.title.trim().toLowerCase() === slTitle &&
+                    (l.sheetBaseline?.title ?? l.title).trim().toLowerCase() === slTitle &&
                     (l.sheetBaseline?.date ?? l.date ?? '') === (sl.date || '')
                 );
               }
@@ -1784,7 +1798,6 @@ export function usePlannerStore() {
                     ...l,
                     source: 'sheet',
                     sheetRowId: l.sheetRowId || l.id,
-                    sheetStatus: l.status,
                   }
             )
           );
