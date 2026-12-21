@@ -35,6 +35,7 @@ interface SettingsModalProps {
   isSyncing: boolean;
   pendingSheetOpsCount?: number;
   sheetsSyncError?: string | null;
+  sheetsScriptVersionOutdated?: boolean;
   isDriveSyncing: boolean;
   driveSyncError?: string | null;
   driveNeedsAuth: boolean;
@@ -69,6 +70,7 @@ export function SettingsModal({
   isSyncing,
   pendingSheetOpsCount = 0,
   sheetsSyncError,
+  sheetsScriptVersionOutdated = false,
   isDriveSyncing,
   driveSyncError,
   driveNeedsAuth,
@@ -471,6 +473,22 @@ export function SettingsModal({
                     />
                   </div>
 
+                  {sheetsScriptVersionOutdated && (
+                    <div className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-[11px] leading-relaxed text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
+                      <div className="font-semibold">
+                        В Google Таблице всё ещё работает старая версия скрипта!
+                      </div>
+                      <p className="mt-0.5">
+                        Автозапись приостановлена, чтобы не создавать дубликаты. Нажмите{' '}
+                        <strong>«Скопировать код для таблицы»</strong>, замените код в{' '}
+                        <strong>Расширения → Apps Script</strong>, сохраните (Ctrl+S), затем нажмите{' '}
+                        <strong>Начать развёртывание → Управление развёртываниями → Редактировать (карандаш) → Новая версия → Развернуть</strong>{' '}
+                        (ссылка останется прежней). После этого нажмите{' '}
+                        <strong>«Убрать дубликаты»</strong>.
+                      </p>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -535,13 +553,17 @@ export function SettingsModal({
                         Удалите весь шаблонный код, вставьте скопированный код и нажмите сохранить (Ctrl+S).
                       </li>
                       <li>
-                        Нажмите{' '}
+                        Если скрипт уже был развёрнут, нажмите{' '}
                         <strong className="text-slate-800 dark:text-slate-200">
-                          Начать развёртывание → Новое развёртывание → Веб-приложение
+                          Начать развёртывание → Управление развёртываниями → Редактировать → Новая версия → Развернуть
+                        </strong>{' '}
+                        (ссылка не изменится). Если впервые —{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          Новое развёртывание → Веб-приложение
                         </strong>
                         , в пункте «Кто имеет доступ» выберите{' '}
                         <strong className="text-slate-800 dark:text-slate-200">Все</strong> и вставьте
-                        полученную ссылку выше, затем нажмите «Сохранить и применить».
+                        ссылку выше.
                       </li>
                     </ol>
                   )}
