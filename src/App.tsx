@@ -8,6 +8,7 @@ import { FocusWidget } from './components/FocusWidget';
 import { LessonDetailModal } from './components/LessonDetailModal';
 import { LessonFormModal } from './components/LessonFormModal';
 import { MaterialsView } from './components/MaterialsView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlannerView } from './components/PlannerView';
 import { ReviewView } from './components/ReviewView';
 import { SettingsModal } from './components/SettingsModal';
@@ -568,6 +569,9 @@ export default function App() {
         onPushAllToSheets={(scriptUrlOverride, csvUrlOverride) =>
           void store.pushAllToGoogleSheets(scriptUrlOverride, csvUrlOverride)
         }
+        onDedupeDuplicates={(scriptUrlOverride, csvUrlOverride) =>
+          void store.dedupeDuplicates(scriptUrlOverride, csvUrlOverride)
+        }
         onConnectGoogleDrive={() => void store.connectAndSyncGoogleDrive()}
         onDisconnectGoogleDrive={() => void store.disconnectGoogleDrive()}
         onSyncDriveFolders={() => void store.syncDriveFolders(false)}
@@ -588,6 +592,7 @@ export default function App() {
       />
 
       <WinterOverlay active={store.winterMode} soundEnabled={store.soundEnabled} />
+      <OfflineIndicator />
       <ToastStack toasts={store.toasts} onDismiss={store.dismissToast} />
       <ConfettiBurst triggerKey={store.confettiKey} />
     </div>
