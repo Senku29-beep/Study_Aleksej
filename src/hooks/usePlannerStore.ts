@@ -142,6 +142,59 @@ function normalizeLesson(raw: Partial<Lesson>): Lesson {
   };
 }
 
+function normalizeTextForMatch(s: string | undefined): string {
+  return String(s || '')
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/ё/gi, 'е')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function lessonSubjectKey(l: Lesson): string {
+  return [...(l.subjects || [])].sort().join(',');
+}
+
+function lessonMatchKey(l: Lesson): string {
+  return `${normalizeTextForMatch(l.title)}|${l.date || ''}|${lessonSubjectKey(l)}`;
+}
+
+function lessonRichnessScore(l: Lesson): number {
+  return (
+    (l.sheetRowId ? 8 : 0) +
+    (l.source === 'sheet' ? 4 : 0) +
+    (l.status === 'done' ? 4 : 0) +
+    (l.startTime ? 2 : 0) +
+    (l.duration ? 1 : 0) +
+    (l.notes ? 1 : 0) +
+    (l.subtasks?.length ? 1 : 0) +
+    (l.files?.length ? 1 : 0) +
+    (l.link ? 1 : 0)
+  );
+}
+
+function mergeTwoDuplicateLessons(primary: Lesson, secondary: Lesson): Lesson {
+  const best = lessonRichnessScore(secondary) > lessonRichnessScore(primary) ? secondary : primary;
+  const other = best === primary ? secondary : primary;
+  const done = best.status === 'done' || other.status === 'done';
+  return {
+    ...best,
+    date: best.date || other.date || '',
+    startTime: best.startTime || other.startTime || undefined,
+    duration: best.duration !== '' && best.duration !== undefined ? best.duration : other.duration,
+    notes: best.notes || other.notes || '',
+    link: best.link || other.link || '',
+    platform: best.platform || other.platform || '',
+    sheetRowId: best.sheetRowId || other.sheetRowId,
+    source: best.source === 'sheet' || other.source === 'sheet' ? 'sheet' : best.source,
+    status: done ? 'done' : 'planned',
+    completedAt: done ? best.completedAt || other.completedAt : undefined,
+    subtasks: (best.subtasks?.length || 0) >= (other.subtasks?.length || 0) ? best.subtasks : other.subtasks,
+    files: (best.files?.length || 0) >= (other.files?.length || 0) ? best.files : other.files,
+    sheetBaseline: best.sheetBaseline || other.sheetBaseline,
+  };
+}
+
 function dedupeLessonsById(list: Lesson[]): Lesson[] {
   const map = new Map<string, Lesson>();
   for (const item of list) {
@@ -150,21 +203,61 @@ function dedupeLessonsById(list: Lesson[]): Lesson[] {
       map.set(item.id, item);
       continue;
     }
-    const existingScore =
-      (existing.startTime ? 2 : 0) +
-      (existing.duration ? 1 : 0) +
-      (existing.status === 'done' ? 1 : 0) +
-      (existing.notes ? 1 : 0);
-    const nextScore =
-      (item.startTime ? 2 : 0) +
-      (item.duration ? 1 : 0) +
-      (item.status === 'done' ? 1 : 0) +
-      (item.notes ? 1 : 0);
-    if (nextScore > existingScore) {
+    if (lessonRichnessScore(item) > lessonRichnessScore(existing)) {
       map.set(item.id, item);
     }
   }
   return Array.from(map.values());
+}
+
+function areLikelySyncClones(a: Lesson, b: Lesson): boolean {
+  if (!a.sheetRowId || !b.sheetRowId) return true;
+  if (a.sheetRowId === b.sheetRowId) return true;
+  return (
+    (a.startTime || '') === (b.startTime || '') &&
+    String(a.duration ?? '') === String(b.duration ?? '') &&
+    normalizeTextForMatch(a.notes) === normalizeTextForMatch(b.notes)
+  );
+}
+
+function collapseExactDuplicateLessons(
+  list: Lesson[],
+  options?: { onlyLikelyClones?: boolean }
+): { items: Lesson[]; removedCount: number } {
+  const byKey = new Map<string, Lesson[]>();
+  const order: Array<{ key: string; idx: number }> = [];
+  let removedCount = 0;
+
+  for (const item of list) {
+    const normTitle = normalizeTextForMatch(item.title);
+    if (!normTitle) {
+      const k = `__raw_${item.id}`;
+      byKey.set(k, [item]);
+      order.push({ key: k, idx: 0 });
+      continue;
+    }
+    const key = lessonMatchKey(item);
+    const bucket = byKey.get(key);
+    if (!bucket) {
+      byKey.set(key, [item]);
+      order.push({ key, idx: 0 });
+      continue;
+    }
+    const matchIdx = bucket.findIndex((existing) =>
+      options?.onlyLikelyClones ? areLikelySyncClones(existing, item) : true
+    );
+    if (matchIdx >= 0) {
+      bucket[matchIdx] = mergeTwoDuplicateLessons(bucket[matchIdx], item);
+      removedCount++;
+    } else {
+      const idx = bucket.length;
+      bucket.push(item);
+      order.push({ key, idx });
+    }
+  }
+
+  const items = order.map(({ key, idx }) => byKey.get(key)![idx]);
+  return { items, removedCount };
 }
 
 function loadInitialLessons(): Lesson[] {
@@ -1597,10 +1690,14 @@ export function usePlannerStore() {
         ]);
 
         if (hasMainSheetSource) {
-          const visibleSheetLessons = sheetLessons.filter(
+          const rawVisibleSheetLessons = sheetLessons.filter(
             (sl) =>
               !deletedLessonIds.has(sl.id) &&
               !(sl.sheetRowId && deletedLessonIds.has(sl.sheetRowId))
+          );
+          const { items: visibleSheetLessons } = collapseExactDuplicateLessons(
+            rawVisibleSheetLessons,
+            { onlyLikelyClones: true }
           );
 
           setLessons((prev) => {
@@ -1622,31 +1719,60 @@ export function usePlannerStore() {
               }
             });
 
-            // Pass 2: exact id match, plus fallback by title+date for pushed local lessons when CSV lacks ID column
+            // Pass 2: exact id match
             visibleSheetLessons.forEach((sl, idx) => {
               if (matchedOldByIdx.has(idx)) return;
-              let old = uniquePrev.find((l) => !matchedOldIds.has(l.id) && l.id === sl.id);
-              if (!old && !sl.sheetRowId) {
-                const slTitle = sl.title.trim().toLowerCase();
-                old = uniquePrev.find(
-                  (l) =>
-                    !matchedOldIds.has(l.id) &&
-                    (l.source === 'sheet' || Boolean(l.sheetRowId)) &&
-                    (l.sheetBaseline?.title ?? l.title).trim().toLowerCase() === slTitle &&
-                    (l.sheetBaseline?.date ?? l.date ?? '') === (sl.date || '')
-                );
-              }
+              const old = uniquePrev.find((l) => !matchedOldIds.has(l.id) && l.id === sl.id);
               if (old) {
                 matchedOldByIdx.set(idx, old);
                 matchedOldIds.add(old.id);
               }
             });
 
-            const locals = uniquePrev.filter(
+            // Pass 3: match any unmatched local/sheet lesson by normalized title + date
+            // (skip only when both sides have non-empty DIFFERENT sheetRowIds)
+            visibleSheetLessons.forEach((sl, idx) => {
+              if (matchedOldByIdx.has(idx)) return;
+              const slTitle = normalizeTextForMatch(sl.title);
+              if (!slTitle) return;
+              const slDate = sl.date || '';
+              const old = uniquePrev.find((l) => {
+                if (matchedOldIds.has(l.id)) return false;
+                if (l.sheetRowId && sl.sheetRowId && l.sheetRowId !== sl.sheetRowId) return false;
+                const lTitle = normalizeTextForMatch(l.sheetBaseline?.title ?? l.title);
+                const lDate = l.sheetBaseline?.date ?? l.date ?? '';
+                return lTitle === slTitle && lDate === slDate;
+              });
+              if (old) {
+                matchedOldByIdx.set(idx, old);
+                matchedOldIds.add(old.id);
+              }
+            });
+
+            // Pass 4: fallback by normalized title + subjects when one side has an empty date
+            visibleSheetLessons.forEach((sl, idx) => {
+              if (matchedOldByIdx.has(idx)) return;
+              const slTitle = normalizeTextForMatch(sl.title);
+              if (!slTitle) return;
+              const slSubj = lessonSubjectKey(sl);
+              const old = uniquePrev.find((l) => {
+                if (matchedOldIds.has(l.id)) return false;
+                if (l.sheetRowId && sl.sheetRowId && l.sheetRowId !== sl.sheetRowId) return false;
+                const lDate = l.sheetBaseline?.date ?? l.date ?? '';
+                const slDate = sl.date || '';
+                if (lDate && slDate) return false;
+                const lTitle = normalizeTextForMatch(l.sheetBaseline?.title ?? l.title);
+                return lTitle === slTitle && lessonSubjectKey(l) === slSubj;
+              });
+              if (old) {
+                matchedOldByIdx.set(idx, old);
+                matchedOldIds.add(old.id);
+              }
+            });
+
+            const rawLocals = uniquePrev.filter(
               (l) => !l.id.startsWith('sheet-') && !matchedOldIds.has(l.id)
             );
-            const usedIds = new Set(locals.map((l) => l.id));
-
             const mergedSheets = visibleSheetLessons.map((sl, idx) => {
               const old = matchedOldByIdx.get(idx);
               const hasPendingOp = Boolean(
@@ -1654,19 +1780,41 @@ export function usePlannerStore() {
                   pendingIds.has(sl.id) ||
                   (sl.sheetRowId && pendingIds.has(sl.sheetRowId))
               );
-              let merged = mergeSheetLessonWithLocal(sl, old, { hasPendingOp });
-              if (usedIds.has(merged.id)) {
-                let candidate = sl.id;
-                if (usedIds.has(candidate)) {
-                  candidate = `${sl.id}_r${idx}`;
-                }
-                merged = { ...merged, id: candidate };
-              }
-              usedIds.add(merged.id);
-              return merged;
+              return mergeSheetLessonWithLocal(sl, old, { hasPendingOp });
             });
 
-            return [...locals, ...mergedSheets];
+            // Collapse any remaining exact duplicate between unmatched locals and mergedSheets
+            const mergedIndexByKey = new Map<string, number>();
+            mergedSheets.forEach((m, i) => {
+              const k = lessonMatchKey(m);
+              if (!mergedIndexByKey.has(k)) mergedIndexByKey.set(k, i);
+            });
+            const locals: Lesson[] = [];
+            for (const loc of rawLocals) {
+              const k = lessonMatchKey(loc);
+              const existingIdx = mergedIndexByKey.get(k);
+              if (existingIdx !== undefined && areLikelySyncClones(loc, mergedSheets[existingIdx])) {
+                mergedSheets[existingIdx] = mergeTwoDuplicateLessons(mergedSheets[existingIdx], loc);
+                continue;
+              }
+              locals.push(loc);
+            }
+
+            const usedIds = new Set(locals.map((l) => l.id));
+            const finalSheets = mergedSheets.map((m, idx) => {
+              let item = m;
+              if (usedIds.has(item.id)) {
+                let candidate = visibleSheetLessons[idx].id;
+                if (usedIds.has(candidate)) {
+                  candidate = `${visibleSheetLessons[idx].id}_r${idx}`;
+                }
+                item = { ...item, id: candidate };
+              }
+              usedIds.add(item.id);
+              return item;
+            });
+
+            return [...locals, ...finalSheets];
           });
         }
 
@@ -1754,6 +1902,7 @@ export function usePlannerStore() {
 
   const pushAllToGoogleSheets = useCallback(
     async (scriptUrlOverride?: string, csvUrlOverride?: string) => {
+      if (isSyncingRef.current) return;
       const curProfile = profileRef.current;
       const scriptUrl = (
         scriptUrlOverride !== undefined ? scriptUrlOverride : curProfile.sheetsAppsScriptUrl || ''
@@ -1763,61 +1912,68 @@ export function usePlannerStore() {
         return;
       }
 
-      const ops: SheetSyncOperation[] = [];
-      lessonsRef.current
-        .filter((l) => !l.isDemo)
-        .forEach((l) => ops.push(buildLessonSyncOp('upsert_lesson', l)));
-
-      (['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]).forEach((subj) => {
-        (examsRef.current[subj]?.attempts || []).forEach((att) =>
-          ops.push(buildExamSyncOp('upsert_exam', subj, att))
-        );
-      });
-
-      if (!ops.length && !pendingSheetOpsRef.current.length) {
-        showToast('Нет уроков или пробников для отправки', { type: 'info' });
-        return;
-      }
-
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
+        if (isPushingSheetsRef.current) {
+          for (let w = 0; w < 30 && isPushingSheetsRef.current; w++) {
+            await new Promise((r) => window.setTimeout(r, 150));
+          }
+        }
         if (pendingSheetOpsRef.current.length > 0) {
           await flushPendingSheetOps(scriptUrl, csvUrlOverride);
         }
-        if (ops.length > 0) {
-          const gid = extractSheetGid(
-            csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
+
+        const dedupedLessons = collapseExactDuplicateLessons(
+          dedupeLessonsById(lessonsRef.current.filter((l) => !l.isDemo)),
+          { onlyLikelyClones: true }
+        ).items;
+
+        const ops: SheetSyncOperation[] = [];
+        dedupedLessons.forEach((l) => ops.push(buildLessonSyncOp('upsert_lesson', l)));
+
+        (['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]).forEach((subj) => {
+          (examsRef.current[subj]?.attempts || []).forEach((att) =>
+            ops.push(buildExamSyncOp('upsert_exam', subj, att))
           );
-          await pushSheetBatchViaAppsScript(scriptUrl, gid, ops);
-          setLessons((prev) =>
-            prev.map((l) =>
-              l.isDemo
-                ? l
-                : {
-                    ...l,
-                    source: 'sheet',
-                    sheetRowId: l.sheetRowId || l.id,
-                  }
-            )
-          );
-          setExams((prev) => {
-            const next: ExamsData = { ...prev };
-            for (const key of ['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]) {
-              const st = next[key];
-              if (!st) continue;
-              next[key] = {
-                ...st,
-                attempts: st.attempts.map((a) => ({
-                  ...a,
-                  source: 'sheet',
-                  sheetRowId: a.sheetRowId || a.id,
-                })),
-              };
-            }
-            return next;
-          });
+        });
+
+        if (!ops.length) {
+          showToast('Нет уроков или пробников для отправки', { type: 'info' });
+          return;
         }
+
+        const gid = extractSheetGid(
+          csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
+        );
+        await pushSheetBatchViaAppsScript(scriptUrl, gid, ops);
+        setLessons((prev) =>
+          prev.map((l) =>
+            l.isDemo
+              ? l
+              : {
+                  ...l,
+                  source: 'sheet',
+                  sheetRowId: l.sheetRowId || l.id,
+                }
+          )
+        );
+        setExams((prev) => {
+          const next: ExamsData = { ...prev };
+          for (const key of ['russian', 'math', 'physics', 'informatics'] as ExamSubjectKey[]) {
+            const st = next[key];
+            if (!st) continue;
+            next[key] = {
+              ...st,
+              attempts: st.attempts.map((a) => ({
+                ...a,
+                source: 'sheet',
+                sheetRowId: a.sheetRowId || a.id,
+              })),
+            };
+          }
+          return next;
+        });
         setSheetsSyncError(null);
         setProfile((prev) => ({ ...prev, sheetsLastSyncAt: Date.now() }));
         showToast(`Отправлено в Google Таблицу: ${ops.length}`, { type: 'success' });
@@ -1832,6 +1988,77 @@ export function usePlannerStore() {
       }
     },
     [flushPendingSheetOps, showToast]
+  );
+
+  const dedupeDuplicates = useCallback(
+    async (scriptUrlOverride?: string, csvUrlOverride?: string) => {
+      if (isSyncingRef.current) return;
+      const curProfile = profileRef.current;
+      const scriptUrl = (
+        scriptUrlOverride !== undefined ? scriptUrlOverride : curProfile.sheetsAppsScriptUrl || ''
+      ).trim();
+      const csvUrl = csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl;
+
+      const prevSnapshot = lessonsRef.current;
+      const localRemoved =
+        prevSnapshot.length - collapseExactDuplicateLessons(dedupeLessonsById(prevSnapshot)).items.length;
+      setLessons((prev) => collapseExactDuplicateLessons(dedupeLessonsById(prev)).items);
+
+      if (!scriptUrl) {
+        if (localRemoved > 0) {
+          showToast(`Удалено дубликатов на сайте: ${localRemoved}`, { type: 'success' });
+        } else {
+          showToast('Дубликатов не найдено', { type: 'info' });
+        }
+        return;
+      }
+
+      isSyncingRef.current = true;
+      setIsSyncing(true);
+      try {
+        if (isPushingSheetsRef.current) {
+          for (let w = 0; w < 30 && isPushingSheetsRef.current; w++) {
+            await new Promise((r) => window.setTimeout(r, 150));
+          }
+        }
+        if (flushTimerRef.current !== null) {
+          window.clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
+        if (pendingSheetOpsRef.current.length > 0) {
+          await flushPendingSheetOps(scriptUrl, csvUrl);
+        }
+
+        const gid = extractSheetGid(csvUrl);
+        const res = await pushSheetBatchViaAppsScript(scriptUrl, gid, [
+          { op: 'dedupe_rows', syncId: 'dedupe' },
+        ]);
+        const sheetRemoved = res.applied || 0;
+        const totalMsgParts: string[] = [];
+        if (localRemoved > 0) totalMsgParts.push(`на сайте: ${localRemoved}`);
+        if (sheetRemoved > 0) totalMsgParts.push(`в таблице: ${sheetRemoved}`);
+        if (totalMsgParts.length > 0) {
+          showToast(`Убрано дубликатов (${totalMsgParts.join(', ')})`, { type: 'success' });
+        } else {
+          showToast('Дубликатов не найдено (проверьте, что в Apps Script обновлён код)', {
+            type: 'info',
+          });
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Не удалось убрать дубликаты в Google Таблице';
+        setSheetsSyncError(msg);
+        showToast(msg, { type: 'error' });
+      } finally {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
+
+      if (scriptUrl) {
+        await syncSheets(true, csvUrl, undefined, scriptUrl);
+      }
+    },
+    [flushPendingSheetOps, showToast, syncSheets]
   );
 
   // Google Drive folders & materials sync (link-only by default, with optional Apps Script / OAuth)
@@ -2635,6 +2862,7 @@ export function usePlannerStore() {
     importExamsMerge,
     syncSheets,
     pushAllToGoogleSheets,
+    dedupeDuplicates,
     syncDriveFolders,
     saveDriveAppsScriptUrl,
     connectAndSyncGoogleDrive,
