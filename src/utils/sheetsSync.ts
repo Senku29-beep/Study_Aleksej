@@ -273,7 +273,7 @@ export function extractSheetGid(rawUrl?: string): string | undefined {
 }
 
 export interface SheetSyncOperation {
-  op: 'upsert_lesson' | 'delete_lesson' | 'upsert_exam' | 'delete_exam';
+  op: 'upsert_lesson' | 'delete_lesson' | 'upsert_exam' | 'delete_exam' | 'dedupe_rows';
   syncId: string;
   matchTitle?: string;
   matchDate?: string;
@@ -550,7 +550,7 @@ export async function pushSheetBatchViaAppsScript(
 }
 
 export function buildSheetsAppsScriptCode(): string {
-  return `const DEFAULT_HEADERS = [
+  return String.raw`const DEFAULT_HEADERS = [
   'Тип', 'Дата', 'Время начала', 'Длительность (мин)', 'Статус',
   'Предмет', 'Название', 'Платформа', 'Приоритет',
   'Первичный балл', 'Вторичный балл', 'Баллы по заданиям',
@@ -576,11 +576,23 @@ function jsonResponse(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function findHeaderIndex(headerLower, keywords) {
+function findHeaderIndex(headerLower, keywords, exclude) {
+  var ex = exclude || [];
   for (var i = 0; i < headerLower.length; i++) {
     var h = headerLower[i];
     for (var k = 0; k < keywords.length; k++) {
-      if (h === keywords[k] || h.indexOf(keywords[k]) !== -1) return i;
+      if (h === keywords[k]) return i;
+    }
+  }
+  for (var j = 0; j < headerLower.length; j++) {
+    var hj = headerLower[j];
+    var skip = false;
+    for (var e = 0; e < ex.length; e++) {
+      if (hj.indexOf(ex[e]) !== -1) { skip = true; break; }
+    }
+    if (skip) continue;
+    for (var kk = 0; kk < keywords.length; kk++) {
+      if (hj.indexOf(keywords[kk]) !== -1) return j;
     }
   }
   return -1;
@@ -652,12 +664,16 @@ function buildColumnMap(sheet) {
   return {
     totalCols: headers.length,
     type: findHeaderIndex(lower, ['тип', 'вид', 'категория', 'type', 'kind']),
-    date: findHeaderIndex(lower, ['дата', 'date', 'день']),
+    date: findHeaderIndex(lower, ['дата', 'date', 'день'], ['выполн', 'создан', 'обновл']),
     startTime: startTimeIdx,
     duration: durationIdx,
     status: statusIdx,
     subject: findHeaderIndex(lower, ['предмет', 'subject', 'дисциплина']),
-    title: findHeaderIndex(lower, ['урок', 'название', 'тема', 'задание', 'задача', 'title', 'lesson', 'name']),
+    title: findHeaderIndex(
+      lower,
+      ['название', 'урок', 'тема', 'задание', 'задача', 'title', 'lesson', 'name'],
+      ['тип', 'статус', 'ссылк', 'дат', 'врем', 'длительн', 'приоритет', 'примечан', 'id', 'файл', 'подзадач', 'балл']
+    ),
     platform: findHeaderIndex(lower, ['платформа', 'школа', 'источник', 'курс', 'platform', 'school']),
     priority: findHeaderIndex(lower, ['приоритет', 'важн', 'priority']),
     primaryScore: findHeaderIndex(lower, ['первичн', 'primary']),
@@ -672,33 +688,54 @@ function buildColumnMap(sheet) {
   };
 }
 
+var RU_MONTHS = {
+  'янв': '01', 'фев': '02', 'мар': '03', 'апр': '04',
+  'май': '05', 'мая': '05', 'июн': '06', 'июл': '07',
+  'авг': '08', 'сен': '09', 'сент': '09', 'окт': '10',
+  'ноя': '11', 'дек': '12'
+};
+
 function norm(s) {
-  return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return String(s || '')
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/ё/gi, 'е')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
 function normDate(s) {
-  var t = String(s || '').trim();
+  var t = String(s || '').replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return '';
-  var m = t.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  var m = t.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s|г|$)/i);
   if (m) {
     var y = m[3].length === 2 ? '20' + m[3] : m[3];
     return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
   }
-  m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  m = t.match(/(?:^|\s)(\d{4})-(\d{1,2})-(\d{1,2})(?:\b|T|\s|$)/);
   if (m) {
     return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  }
+  m = t.toLowerCase().match(/(?:^|\s)(\d{1,2})\s+([а-яё]{3,})\.?(?:\s+(\d{4}))?/);
+  if (m) {
+    var mon = RU_MONTHS[m[2].slice(0, 4)] || RU_MONTHS[m[2].slice(0, 3)];
+    if (mon) {
+      var yr = m[3] ? m[3] : String(new Date().getFullYear());
+      return yr + '-' + mon + '-' + ('0' + m[1]).slice(-2);
+    }
   }
   return t.toLowerCase();
 }
 
-function findMatchingRowNumber(sheet, cols, op) {
+function findMatchingRowNumber(sheet, cols, op, claimed) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return -1;
   var values = sheet.getRange(2, 1, lastRow - 1, cols.totalCols).getDisplayValues();
   var targetId = String(op.syncId || '').trim();
-  var targetTitle = norm(op.matchTitle);
-  var targetDate = normDate(op.matchDate);
+  var targetTitle = norm(op.matchTitle || (op.row && op.row.title));
+  var targetDate = normDate(op.matchDate || (op.row && op.row.date));
   var isExamOp = op.op === 'upsert_exam' || op.op === 'delete_exam';
+  var isUpsert = op.op === 'upsert_lesson' || op.op === 'upsert_exam';
 
   // 1. Exact ID match
   if (cols.id >= 0 && targetId) {
@@ -709,9 +746,11 @@ function findMatchingRowNumber(sheet, cols, op) {
     }
   }
 
-  // 2. Fallback match by Title + normalized Date (+ Type), skipping rows owned by another ID
+  // 2. Match by Title + normalized Date (+ Type), skipping rows owned by another ID
   if (cols.title >= 0 && targetTitle) {
     for (var j = 0; j < values.length; j++) {
+      var rn = j + 2;
+      if (claimed && claimed[rn]) continue;
       var row = values[j];
       var existingRowId = cols.id >= 0 ? String(row[cols.id] || '').trim() : '';
       if (existingRowId && targetId && existingRowId !== targetId) continue;
@@ -723,14 +762,16 @@ function findMatchingRowNumber(sheet, cols, op) {
       var rowTitle = norm(row[cols.title]);
       var rowDate = cols.date >= 0 ? normDate(row[cols.date]) : '';
       if (rowTitle === targetTitle && (!targetDate || !rowDate || rowDate === targetDate)) {
-        return j + 2;
+        return rn;
       }
     }
 
-    // 3. If date was changed before ID existed, match a unique ID-less row with the same title
+    // 3. Unique ID-less row with the same title
     var titleOnlyMatch = -1;
     var titleOnlyCount = 0;
     for (var k = 0; k < values.length; k++) {
+      var rn2 = k + 2;
+      if (claimed && claimed[rn2]) continue;
       var r2 = values[k];
       var id2 = cols.id >= 0 ? String(r2[cols.id] || '').trim() : '';
       if (id2) continue;
@@ -740,15 +781,76 @@ function findMatchingRowNumber(sheet, cols, op) {
       if (isExam2 !== isExamOp) continue;
 
       if (norm(r2[cols.title]) === targetTitle) {
-        titleOnlyMatch = k + 2;
+        titleOnlyMatch = rn2;
         titleOnlyCount++;
       }
     }
     if (titleOnlyCount === 1) {
       return titleOnlyMatch;
     }
+
+    // 4. Duplicate guard on upsert: if an unclaimed row already has exact same title + date + type (+ subject when both present), reuse it
+    if (isUpsert && targetDate) {
+      var targetSubj = cols.subject >= 0 && op.row && op.row.subject ? norm(op.row.subject) : '';
+      for (var m = 0; m < values.length; m++) {
+        var rn3 = m + 2;
+        if (claimed && claimed[rn3]) continue;
+        var r3 = values[m];
+        var type3 = cols.type >= 0 ? norm(r3[cols.type]) : '';
+        var isExam3 = /пробник|ким|exam|mock/.test(type3);
+        if (isExam3 !== isExamOp) continue;
+        var subj3 = cols.subject >= 0 ? norm(r3[cols.subject]) : '';
+        if (targetSubj && subj3 && targetSubj !== subj3) continue;
+        if (norm(r3[cols.title]) === targetTitle && cols.date >= 0 && normDate(r3[cols.date]) === targetDate) {
+          return rn3;
+        }
+      }
+    }
   }
   return -1;
+}
+
+function dedupeSheetRows(sheet, cols) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 3 || cols.title < 0) return 0;
+  var values = sheet.getRange(2, 1, lastRow - 1, cols.totalCols).getDisplayValues();
+  var groups = {};
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var title = norm(row[cols.title]);
+    if (!title) continue;
+    var rowType = cols.type >= 0 ? norm(row[cols.type]) : '';
+    var isExam = /пробник|ким|exam|mock/.test(rowType) ? 'E' : 'L';
+    var d = cols.date >= 0 ? normDate(row[cols.date]) : '';
+    var subj = cols.subject >= 0 ? norm(row[cols.subject]) : '';
+    var key = isExam + '|' + title + '|' + d + '|' + subj;
+    var statusDone = cols.status >= 0 && /выполн|готов|сдел|done/i.test(String(row[cols.status] || ''));
+    var doneRaw = cols.done >= 0 ? String(row[cols.done] || '').replace(/\s+/g, '').toLowerCase() : '';
+    var doneFlag = doneRaw === 'true' || doneRaw === '100%' || doneRaw === '1' || doneRaw === 'да' || doneRaw === 'yes' || doneRaw === '✓' || doneRaw === '✔';
+    var score =
+      (cols.id >= 0 && String(row[cols.id] || '').trim() ? 8 : 0) +
+      (statusDone || doneFlag ? 4 : 0) +
+      (cols.startTime >= 0 && String(row[cols.startTime] || '').trim() ? 2 : 0) +
+      (cols.duration >= 0 && String(row[cols.duration] || '').trim() ? 1 : 0) +
+      (cols.notes >= 0 && String(row[cols.notes] || '').trim() ? 1 : 0);
+    if (!groups[key]) groups[key] = [];
+    groups[key].push({ rowNum: i + 2, score: score });
+  }
+  var toDelete = [];
+  var keys = Object.keys(groups);
+  for (var k = 0; k < keys.length; k++) {
+    var arr = groups[keys[k]];
+    if (arr.length <= 1) continue;
+    arr.sort(function(a, b) { return b.score - a.score || a.rowNum - b.rowNum; });
+    for (var j = 1; j < arr.length; j++) {
+      toDelete.push(arr[j].rowNum);
+    }
+  }
+  toDelete.sort(function(a, b) { return b - a; });
+  for (var x = 0; x < toDelete.length; x++) {
+    sheet.deleteRow(toDelete[x]);
+  }
+  return toDelete.length;
 }
 
 function writeRowData(sheet, cols, rowNum, dataObj) {
@@ -806,21 +908,31 @@ function doPost(e) {
     var cols = buildColumnMap(sheet);
     var ops = Array.isArray(body.operations) ? body.operations : [];
     var applied = 0;
+    var claimed = {};
 
     for (var i = 0; i < ops.length; i++) {
       var op = ops[i];
       if (!op || !op.op) continue;
-      var rowNum = findMatchingRowNumber(sheet, cols, op);
+
+      if (op.op === 'dedupe_rows') {
+        applied += dedupeSheetRows(sheet, cols);
+        claimed = {};
+        continue;
+      }
+
+      var rowNum = findMatchingRowNumber(sheet, cols, op, claimed);
 
       if (op.op === 'delete_lesson' || op.op === 'delete_exam') {
         if (rowNum >= 2) {
           sheet.deleteRow(rowNum);
+          claimed = {};
           applied++;
         }
       } else if (op.op === 'upsert_lesson' || op.op === 'upsert_exam') {
         if (rowNum < 2) {
           rowNum = Math.max(2, sheet.getLastRow() + 1);
         }
+        claimed[rowNum] = true;
         writeRowData(sheet, cols, rowNum, op.row || {});
         applied++;
       }
