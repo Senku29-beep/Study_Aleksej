@@ -25,6 +25,7 @@ import {
   type MappedSheetExam,
 } from '../utils/helpers';
 import { buildSheetsAppsScriptCode } from '../utils/sheetsSync';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
@@ -44,6 +45,7 @@ interface SettingsModalProps {
   onToggleWinter: () => void;
   onSyncSheets: (urlOverride?: string, examsUrlOverride?: string, scriptUrlOverride?: string) => void;
   onPushAllToSheets?: (scriptUrlOverride?: string, csvUrlOverride?: string) => void;
+  onDedupeDuplicates?: (scriptUrlOverride?: string, csvUrlOverride?: string) => void;
   onConnectGoogleDrive: () => void;
   onDisconnectGoogleDrive: () => void;
   onSyncDriveFolders: () => void;
@@ -77,6 +79,7 @@ export function SettingsModal({
   onToggleWinter,
   onSyncSheets,
   onPushAllToSheets,
+  onDedupeDuplicates,
   onConnectGoogleDrive,
   onDisconnectGoogleDrive,
   onSyncDriveFolders,
@@ -497,6 +500,26 @@ export function SettingsModal({
                         <span>Выгрузить всё в таблицу</span>
                       </button>
                     )}
+
+                    {onDedupeDuplicates && (
+                      <button
+                        type="button"
+                        disabled={isSyncing}
+                        onClick={() => {
+                          onUpdateProfile({
+                            sheetsCsvUrl: sheetsUrl.trim(),
+                            sheetsExamsCsvUrl: sheetsExamsUrl.trim(),
+                            sheetsAppsScriptUrl: sheetsScriptUrl.trim(),
+                            sheetsAutoSync: autoSync,
+                          });
+                          onDedupeDuplicates(sheetsScriptUrl.trim(), sheetsUrl.trim());
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Убрать дубликаты</span>
+                      </button>
+                    )}
                   </div>
 
                   {scriptGuideOpen && (
@@ -596,6 +619,14 @@ export function SettingsModal({
                 </button>
               )}
             </div>
+          </section>
+
+          {/* Install as App (PWA) */}
+          <section className="space-y-2.5 border-t border-slate-200 pt-5 dark:border-slate-800">
+            <h4 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+              Приложение для телефона и ПК (PWA)
+            </h4>
+            <PWAInstallButton variant="settings" />
           </section>
 
           {/* GitHub Pages Deployment */}
