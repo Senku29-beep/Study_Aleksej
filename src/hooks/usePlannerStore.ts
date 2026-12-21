@@ -63,9 +63,10 @@ import {
   extractExamBaseline,
   extractLessonBaseline,
   extractSheetGid,
-  fetchGoogleSheetsRowsViaAppsScript,
+  fetchGoogleSheetsViaAppsScript,
   mergeSheetExamWithLocal,
   mergeSheetLessonWithLocal,
+  MIN_SAFE_SCRIPT_VERSION,
   pushSheetBatchViaAppsScript,
   type SheetSyncOperation,
 } from '../utils/sheetsSync';
@@ -211,13 +212,12 @@ function dedupeLessonsById(list: Lesson[]): Lesson[] {
 }
 
 function areLikelySyncClones(a: Lesson, b: Lesson): boolean {
-  if (!a.sheetRowId || !b.sheetRowId) return true;
-  if (a.sheetRowId === b.sheetRowId) return true;
-  return (
-    (a.startTime || '') === (b.startTime || '') &&
-    String(a.duration ?? '') === String(b.duration ?? '') &&
-    normalizeTextForMatch(a.notes) === normalizeTextForMatch(b.notes)
-  );
+  // If both rows explicitly have DIFFERENT non-empty start times on the same day,
+  // treat them as two separate scheduled lessons (e.g., 14:00 and 18:00).
+  if (a.startTime && b.startTime && a.startTime !== b.startTime) {
+    return false;
+  }
+  return true;
 }
 
 function collapseExactDuplicateLessons(
@@ -264,7 +264,11 @@ function loadInitialLessons(): Lesson[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.LESSONS);
     const parsed: Partial<Lesson>[] = raw ? JSON.parse(raw) : [];
-    const normalized = Array.isArray(parsed) ? dedupeLessonsById(parsed.map(normalizeLesson)) : [];
+    const normalized = Array.isArray(parsed)
+      ? collapseExactDuplicateLessons(dedupeLessonsById(parsed.map(normalizeLesson)), {
+          onlyLikelyClones: true,
+        }).items
+      : [];
     if (normalized.length === 0 && !localStorage.getItem(STORAGE_KEYS.DEMO)) {
       const t = todayISO();
       const demo: Lesson[] = [
@@ -595,6 +599,7 @@ export function usePlannerStore() {
   const [confettiKey, setConfettiKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const [sheetsSyncError, setSheetsSyncError] = useState<string | null>(null);
+  const [sheetsScriptVersionOutdated, setSheetsScriptVersionOutdated] = useState(false);
   const [pendingSheetOpsCount, setPendingSheetOpsCount] = useState<number>(
     () => loadPendingSheetOps().length
   );
@@ -613,6 +618,8 @@ export function usePlannerStore() {
   examsRef.current = exams;
   const isSyncingRef = useRef(false);
   const isPushingSheetsRef = useRef(false);
+  const sheetsScriptVersionOutdatedRef = useRef(false);
+  const scriptOutdatedToastShownRef = useRef(false);
   const inFlightPushIdsRef = useRef<Set<string>>(new Set());
   const pendingSheetOpsRef = useRef<SheetSyncOperation[]>(loadPendingSheetOps());
   const flushTimerRef = useRef<number | null>(null);
@@ -889,6 +896,12 @@ export function usePlannerStore() {
       if (!scriptUrl || batch.length === 0 || isPushingSheetsRef.current) {
         return 0;
       }
+      if (sheetsScriptVersionOutdatedRef.current) {
+        setSheetsSyncError(
+          'В Google Таблице запущен старый Apps Script — обновите код и развёртывание, чтобы избежать дубликатов.'
+        );
+        return 0;
+      }
 
       isPushingSheetsRef.current = true;
       const snapshot = batch.slice();
@@ -902,8 +915,16 @@ export function usePlannerStore() {
         const gid = extractSheetGid(
           csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
         );
-        const { applied } = await pushSheetBatchViaAppsScript(scriptUrl, gid, snapshot);
+        const { applied, version } = await pushSheetBatchViaAppsScript(scriptUrl, gid, snapshot);
         lastAutoSyncRef.current = Date.now();
+
+        if (!version || version < MIN_SAFE_SCRIPT_VERSION) {
+          sheetsScriptVersionOutdatedRef.current = true;
+          setSheetsScriptVersionOutdated(true);
+        } else {
+          sheetsScriptVersionOutdatedRef.current = false;
+          setSheetsScriptVersionOutdated(false);
+        }
 
         const hasUpsertOps = snapshot.some(
           (op) => op.op === 'upsert_lesson' || op.op === 'upsert_exam'
@@ -1652,7 +1673,20 @@ export function usePlannerStore() {
         if (scriptUrl) {
           try {
             const gid = extractSheetGid(rawUrl);
-            const rows = await fetchGoogleSheetsRowsViaAppsScript(scriptUrl, gid);
+            const { rows, version } = await fetchGoogleSheetsViaAppsScript(scriptUrl, gid);
+            const outdated = !version || version < MIN_SAFE_SCRIPT_VERSION;
+            sheetsScriptVersionOutdatedRef.current = outdated;
+            setSheetsScriptVersionOutdated(outdated);
+            if (outdated && !scriptOutdatedToastShownRef.current) {
+              scriptOutdatedToastShownRef.current = true;
+              showToast(
+                'В Google Таблице старый код Apps Script — автозапись приостановлена. Обновите код и версию развёртывания в Настройках.',
+                { type: 'warning', duration: 6000 }
+              );
+            }
+            if (!outdated) {
+              scriptOutdatedToastShownRef.current = false;
+            }
             sheetLessons = mapSheetRows(rows);
             sheetExams = mapSheetExams(rows);
             hasMainSheetSource = true;
@@ -1915,13 +1949,27 @@ export function usePlannerStore() {
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
+        const gid = extractSheetGid(
+          csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
+        );
+        // Pre-flight check: never bulk-push into an outdated Apps Script that appends duplicates
+        const check = await fetchGoogleSheetsViaAppsScript(scriptUrl, gid);
+        if (!check.version || check.version < MIN_SAFE_SCRIPT_VERSION) {
+          sheetsScriptVersionOutdatedRef.current = true;
+          setSheetsScriptVersionOutdated(true);
+          const msg =
+            'В Google Таблице всё ещё работает старый Apps Script! Вставьте новый код из настроек и обновите развёртывание («Управление развёртываниями → Редактировать → Новая версия → Развернуть»).';
+          setSheetsSyncError(msg);
+          showToast(msg, { type: 'error', duration: 6500 });
+          return;
+        }
+        sheetsScriptVersionOutdatedRef.current = false;
+        setSheetsScriptVersionOutdated(false);
+
         if (isPushingSheetsRef.current) {
           for (let w = 0; w < 30 && isPushingSheetsRef.current; w++) {
             await new Promise((r) => window.setTimeout(r, 150));
           }
-        }
-        if (pendingSheetOpsRef.current.length > 0) {
-          await flushPendingSheetOps(scriptUrl, csvUrlOverride);
         }
 
         const dedupedLessons = collapseExactDuplicateLessons(
@@ -1943,19 +1991,31 @@ export function usePlannerStore() {
           return;
         }
 
-        const gid = extractSheetGid(
-          csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl
-        );
-        await pushSheetBatchViaAppsScript(scriptUrl, gid, ops);
+        // Clear queued upserts covered by this clean bulk push
+        if (flushTimerRef.current !== null) {
+          window.clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
+        pendingSheetOpsRef.current = [];
+        savePendingSheetOps([]);
+        setPendingSheetOpsCount(0);
+
+        // Chunk pushes so even very large tables finish cleanly without proxy timeouts
+        const CHUNK_SIZE = 150;
+        for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+          await pushSheetBatchViaAppsScript(scriptUrl, gid, ops.slice(i, i + CHUNK_SIZE));
+        }
+
         setLessons((prev) =>
-          prev.map((l) =>
-            l.isDemo
-              ? l
-              : {
-                  ...l,
-                  source: 'sheet',
-                  sheetRowId: l.sheetRowId || l.id,
-                }
+          collapseExactDuplicateLessons(dedupeLessonsById(prev), { onlyLikelyClones: true }).items.map(
+            (l) =>
+              l.isDemo
+                ? l
+                : {
+                    ...l,
+                    source: 'sheet',
+                    sheetRowId: l.sheetRowId || l.id,
+                  }
           )
         );
         setExams((prev) => {
@@ -1987,7 +2047,7 @@ export function usePlannerStore() {
         setIsSyncing(false);
       }
     },
-    [flushPendingSheetOps, showToast]
+    [showToast]
   );
 
   const dedupeDuplicates = useCallback(
@@ -1999,20 +2059,47 @@ export function usePlannerStore() {
       ).trim();
       const csvUrl = csvUrlOverride !== undefined ? csvUrlOverride : curProfile.sheetsCsvUrl;
 
+      // Cancel any pending flush so stale queued upserts don't re-create duplicates before cleanup
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+
       const prevSnapshot = lessonsRef.current;
-      const localRemoved =
-        prevSnapshot.length - collapseExactDuplicateLessons(dedupeLessonsById(prevSnapshot)).items.length;
+      const localCleaned = collapseExactDuplicateLessons(dedupeLessonsById(prevSnapshot)).items;
+      const localRemoved = prevSnapshot.length - localCleaned.length;
       setLessons((prev) => collapseExactDuplicateLessons(dedupeLessonsById(prev)).items);
+
+      // Deduplicate pending ops queue by normalized title+date too
+      if (pendingSheetOpsRef.current.length > 0) {
+        const seenOpKeys = new Set<string>();
+        const cleanedOps: SheetSyncOperation[] = [];
+        for (let i = pendingSheetOpsRef.current.length - 1; i >= 0; i--) {
+          const op = pendingSheetOpsRef.current[i];
+          const k =
+            op.op === 'upsert_lesson'
+              ? `U|${normalizeTextForMatch(op.matchTitle ?? op.row?.title)}|${op.row?.date || op.matchDate || ''}`
+              : `${op.op}|${op.syncId}`;
+          if (!seenOpKeys.has(k)) {
+            seenOpKeys.add(k);
+            cleanedOps.unshift(op);
+          }
+        }
+        pendingSheetOpsRef.current = cleanedOps;
+        savePendingSheetOps(cleanedOps);
+        setPendingSheetOpsCount(cleanedOps.length);
+      }
 
       if (!scriptUrl) {
         if (localRemoved > 0) {
           showToast(`Удалено дубликатов на сайте: ${localRemoved}`, { type: 'success' });
         } else {
-          showToast('Дубликатов не найдено', { type: 'info' });
+          showToast('Дубликатов на сайте не найдено', { type: 'info' });
         }
         return;
       }
 
+      let shouldResync = false;
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
@@ -2021,29 +2108,38 @@ export function usePlannerStore() {
             await new Promise((r) => window.setTimeout(r, 150));
           }
         }
-        if (flushTimerRef.current !== null) {
-          window.clearTimeout(flushTimerRef.current);
-          flushTimerRef.current = null;
-        }
-        if (pendingSheetOpsRef.current.length > 0) {
-          await flushPendingSheetOps(scriptUrl, csvUrl);
-        }
 
         const gid = extractSheetGid(csvUrl);
         const res = await pushSheetBatchViaAppsScript(scriptUrl, gid, [
           { op: 'dedupe_rows', syncId: 'dedupe' },
         ]);
-        const sheetRemoved = res.applied || 0;
+
+        if (!res.version || res.version < MIN_SAFE_SCRIPT_VERSION) {
+          sheetsScriptVersionOutdatedRef.current = true;
+          setSheetsScriptVersionOutdated(true);
+          const msg =
+            localRemoved > 0
+              ? `Убрано на сайте: ${localRemoved}, но в Google Таблице всё ещё старый Apps Script! Вставьте новый код и обновите развёртывание («Управление развёртываниями → Редактировать → Новая версия»).`
+              : 'В Google Таблице всё ещё работает старый Apps Script! Вставьте новый код из настроек и обновите развёртывание («Управление развёртываниями → Редактировать → Новая версия»).';
+          setSheetsSyncError(msg);
+          showToast(msg, { type: 'error', duration: 7000 });
+          return;
+        }
+
+        sheetsScriptVersionOutdatedRef.current = false;
+        setSheetsScriptVersionOutdated(false);
+        setSheetsSyncError(null);
+
+        const sheetRemoved = res.removed ?? res.applied ?? 0;
         const totalMsgParts: string[] = [];
         if (localRemoved > 0) totalMsgParts.push(`на сайте: ${localRemoved}`);
         if (sheetRemoved > 0) totalMsgParts.push(`в таблице: ${sheetRemoved}`);
         if (totalMsgParts.length > 0) {
           showToast(`Убрано дубликатов (${totalMsgParts.join(', ')})`, { type: 'success' });
         } else {
-          showToast('Дубликатов не найдено (проверьте, что в Apps Script обновлён код)', {
-            type: 'info',
-          });
+          showToast('Дубликатов не найдено — и сайт, и таблица чистые', { type: 'info' });
         }
+        shouldResync = true;
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Не удалось убрать дубликаты в Google Таблице';
@@ -2054,11 +2150,11 @@ export function usePlannerStore() {
         setIsSyncing(false);
       }
 
-      if (scriptUrl) {
+      if (shouldResync) {
         await syncSheets(true, csvUrl, undefined, scriptUrl);
       }
     },
-    [flushPendingSheetOps, showToast, syncSheets]
+    [showToast, syncSheets]
   );
 
   // Google Drive folders & materials sync (link-only by default, with optional Apps Script / OAuth)
@@ -2827,6 +2923,7 @@ export function usePlannerStore() {
     isSyncing,
     pendingSheetOpsCount,
     sheetsSyncError,
+    sheetsScriptVersionOutdated,
     isDriveSyncing,
     driveSyncError,
     driveNeedsAuth,
