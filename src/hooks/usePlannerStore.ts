@@ -1736,7 +1736,15 @@ export function usePlannerStore() {
             { onlyLikelyClones: true }
           );
 
-          setLessons((prev) => {
+          // Safety guard: never wipe existing lessons if a sheet read unexpectedly returned 0 rows
+          if (sheetLessons.length === 0 && lessonsRef.current.length > 0) {
+            if (!silent) {
+              showToast(
+                'Таблица вернула 0 уроков — локальный список сохранён. Проверьте ссылку и лист (gid).',
+                { type: 'warning', duration: 5000 }
+              );
+            }
+          } else setLessons((prev) => {
             const uniquePrev = dedupeLessonsById(prev);
             const matchedOldByIdx = new Map<number, Lesson>();
             const matchedOldIds = new Set<string>();
@@ -1806,9 +1814,14 @@ export function usePlannerStore() {
               }
             });
 
-            const rawLocals = uniquePrev.filter(
-              (l) => !l.id.startsWith('sheet-') && !matchedOldIds.has(l.id)
-            );
+            const rawLocals = uniquePrev.filter((l) => {
+              if (matchedOldIds.has(l.id)) return false;
+              const isPending =
+                pendingIds.has(l.id) || Boolean(l.sheetRowId && pendingIds.has(l.sheetRowId));
+              if (isPending) return true;
+              if (l.id.startsWith('sheet-')) return false;
+              return true;
+            });
             const mergedSheets = visibleSheetLessons.map((sl, idx) => {
               const old = matchedOldByIdx.get(idx);
               const hasPendingOp = Boolean(
@@ -1865,41 +1878,62 @@ export function usePlannerStore() {
             !deletedExamIds.has(ex.attempt.id) &&
             !(ex.attempt.sheetRowId && deletedExamIds.has(ex.attempt.sheetRowId))
         );
+        const canPruneUnmatchedSheetExams =
+          (readViaAppsScript && visibleSheetExams.length > 0) || Boolean(examsUrl);
 
-        setExams((prev) => {
-          const next: ExamsData = {};
-          const subjectKeys: ExamSubjectKey[] = ['russian', 'math', 'physics', 'informatics'];
-          for (const key of subjectKeys) {
-            const curState = prev[key] || { attempts: [], goal: null };
-            const incomingForSubj = visibleSheetExams
-              .filter((item) => item.subject === key)
-              .map((item) => item.attempt);
-            const matchedExamIds = new Set<string>();
-            const mergedIncoming = incomingForSubj.map((inc) => {
-              const old = curState.attempts.find(
-                (a) =>
-                  a.id === inc.id ||
-                  (inc.sheetRowId && (a.id === inc.sheetRowId || a.sheetRowId === inc.sheetRowId))
-              );
-              if (old) matchedExamIds.add(old.id);
-              return mergeSheetExamWithLocal(inc, old);
-            });
+        if (visibleSheetExams.length > 0 || Boolean(examsUrl) || deletedExamIds.size > 0) {
+          setExams((prev) => {
+            const next: ExamsData = {};
+            const subjectKeys: ExamSubjectKey[] = ['russian', 'math', 'physics', 'informatics'];
+            for (const key of subjectKeys) {
+              const curState = prev[key] || { attempts: [], goal: null };
+              const incomingForSubj = visibleSheetExams
+                .filter((item) => item.subject === key)
+                .map((item) => item.attempt);
+              const matchedExamIds = new Set<string>();
+              const mergedIncoming = incomingForSubj.map((inc) => {
+                let old = curState.attempts.find(
+                  (a) =>
+                    !matchedExamIds.has(a.id) &&
+                    (a.id === inc.id ||
+                      (inc.sheetRowId &&
+                        (a.id === inc.sheetRowId || a.sheetRowId === inc.sheetRowId)))
+                );
+                if (!old) {
+                  const incNote = normalizeTextForMatch(inc.note);
+                  old = curState.attempts.find(
+                    (a) =>
+                      !matchedExamIds.has(a.id) &&
+                      a.date === inc.date &&
+                      normalizeTextForMatch(a.note) === incNote &&
+                      a.secondary === inc.secondary
+                  );
+                }
+                if (old) matchedExamIds.add(old.id);
+                return mergeSheetExamWithLocal(inc, old);
+              });
 
-            const localAttempts = curState.attempts.filter(
-              (a) =>
-                a.source !== 'sheet' &&
-                !a.id.startsWith('sheet-ex-') &&
-                !matchedExamIds.has(a.id)
-            );
-            if (localAttempts.length > 0 || mergedIncoming.length > 0 || curState.goal !== null) {
-              next[key] = {
-                goal: curState.goal ?? null,
-                attempts: [...localAttempts, ...mergedIncoming],
-              };
+              const localAttempts = curState.attempts.filter((a) => {
+                if (matchedExamIds.has(a.id)) return false;
+                const isDeleted =
+                  deletedExamIds.has(a.id) || Boolean(a.sheetRowId && deletedExamIds.has(a.sheetRowId));
+                if (isDeleted) return false;
+                const isPending =
+                  pendingIds.has(a.id) || Boolean(a.sheetRowId && pendingIds.has(a.sheetRowId));
+                if (isPending) return true;
+                if (a.source !== 'sheet' && !a.id.startsWith('sheet-ex-')) return true;
+                return !canPruneUnmatchedSheetExams;
+              });
+              if (localAttempts.length > 0 || mergedIncoming.length > 0 || curState.goal !== null) {
+                next[key] = {
+                  goal: curState.goal ?? null,
+                  attempts: [...localAttempts, ...mergedIncoming],
+                };
+              }
             }
-          }
-          return next;
-        });
+            return next;
+          });
+        }
 
         setSheetsSyncError(null);
         const presentLessonKeys = new Set(
