@@ -555,6 +555,7 @@ export default function App() {
         isSyncing={store.isSyncing}
         pendingSheetOpsCount={store.pendingSheetOpsCount}
         sheetsSyncError={store.sheetsSyncError}
+        sheetsScriptVersionOutdated={store.sheetsScriptVersionOutdated}
         isDriveSyncing={store.isDriveSyncing}
         driveSyncError={store.driveSyncError}
         driveNeedsAuth={store.driveNeedsAuth}
