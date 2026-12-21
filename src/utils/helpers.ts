@@ -728,13 +728,14 @@ function parseSubjectsListFromCell(subjectRawInput: string): SubjectKey[] {
 
 export function mapSheetRows(rows: string[][]): Lesson[] {
   if (!rows.length) return [];
-  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const header = Array.from(rows[0], (h) => String(h ?? '').trim().toLowerCase());
 
   const findCol = (keywords: string[], exclude: string[] = []): number => {
     const exact = header.findIndex((h) => keywords.some((kw) => h === kw));
     if (exact !== -1) return exact;
     return header.findIndex(
       (h) =>
+        Boolean(h) &&
         !exclude.some((ex) => h.includes(ex)) &&
         keywords.some((kw) => h.includes(kw))
     );
