@@ -82,7 +82,7 @@ export function extractExamBaseline(a: Pick<
 export function mergeSheetLessonWithLocal(
   sl: Lesson,
   old?: Lesson,
-  options?: { hasPendingOp?: boolean }
+  options?: { hasPendingOp?: boolean; preferLocalDone?: boolean }
 ): Lesson {
   const incomingBaseline = extractLessonBaseline(sl);
   if (!old) {
@@ -117,6 +117,9 @@ export function mergeSheetLessonWithLocal(
       resolvedStatus = sl.status !== old.sheetStatus ? sl.status : old.status;
     } else {
       resolvedStatus = sl.status === 'done' ? 'done' : old.status;
+    }
+    if (options?.preferLocalDone && old.status === 'done') {
+      resolvedStatus = 'done';
     }
 
     const keptDate = old.date && !sl.date ? old.date : sl.date;
@@ -158,7 +161,9 @@ export function mergeSheetLessonWithLocal(
   const date = pick(oldBaseline.date, incomingBaseline.date, base.date);
   const startTime = pick(oldBaseline.startTime, incomingBaseline.startTime, base.startTime);
   const duration = pick(oldBaseline.duration, incomingBaseline.duration, base.duration);
-  const status = pick(oldBaseline.status, incomingBaseline.status, base.status);
+  const rawStatus = pick(oldBaseline.status, incomingBaseline.status, base.status);
+  const status =
+    options?.preferLocalDone && oldBaseline.status === 'done' ? 'done' : rawStatus;
   const priority = pick(oldBaseline.priority, incomingBaseline.priority, base.priority);
   const notes = pick(oldBaseline.notes, incomingBaseline.notes, base.notes);
   const platform = pick(oldBaseline.platform, incomingBaseline.platform, base.platform);
@@ -948,6 +953,21 @@ function applyRowToCache(cache, cols, idx, dataObj) {
         existing[colIdx] = boolVal;
         display[colIdx] = boolVal ? 'TRUE' : 'FALSE';
         continue;
+      }
+      if (k === 'status' && rule && rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) {
+        var criteriaVals = rule.getCriteriaValues();
+        var allowed = Array.isArray(criteriaVals && criteriaVals[0]) ? criteriaVals[0] : [];
+        if (allowed.length > 0 && allowed.indexOf(val) === -1) {
+          var wantDone = norm(val) === 'выполнено';
+          for (var aIdx = 0; aIdx < allowed.length; aIdx++) {
+            var opt = String(allowed[aIdx] || '');
+            var optDone = /выполн|готов|сдел|сдано|done|complete|✓|√/i.test(opt);
+            if (optDone === wantDone) {
+              val = opt;
+              break;
+            }
+          }
+        }
       }
       existing[colIdx] = val;
       display[colIdx] = val;
