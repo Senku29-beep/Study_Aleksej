@@ -402,6 +402,25 @@ export function SettingsModal({
                 <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                 <span>Синхронизировать</span>
               </button>
+              {onDedupeDuplicates && (
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => {
+                    onUpdateProfile({
+                      sheetsCsvUrl: sheetsUrl.trim(),
+                      sheetsExamsCsvUrl: sheetsExamsUrl.trim(),
+                      sheetsAppsScriptUrl: sheetsScriptUrl.trim(),
+                      sheetsAutoSync: autoSync,
+                    });
+                    onDedupeDuplicates(sheetsScriptUrl.trim(), sheetsUrl.trim());
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Убрать дубликаты</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadTemplate}
@@ -516,26 +535,6 @@ export function SettingsModal({
                       >
                         <ArrowUpRight className="h-3.5 w-3.5" />
                         <span>Выгрузить всё в таблицу</span>
-                      </button>
-                    )}
-
-                    {onDedupeDuplicates && (
-                      <button
-                        type="button"
-                        disabled={isSyncing}
-                        onClick={() => {
-                          onUpdateProfile({
-                            sheetsCsvUrl: sheetsUrl.trim(),
-                            sheetsExamsCsvUrl: sheetsExamsUrl.trim(),
-                            sheetsAppsScriptUrl: sheetsScriptUrl.trim(),
-                            sheetsAutoSync: autoSync,
-                          });
-                          onDedupeDuplicates(sheetsScriptUrl.trim(), sheetsUrl.trim());
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Убрать дубликаты</span>
                       </button>
                     )}
                   </div>
