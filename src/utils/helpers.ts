@@ -299,10 +299,31 @@ export function parseCSV(text: string): string[][] {
   return rows;
 }
 
+const RU_MONTHS: Record<string, number> = {
+  янв: 1,
+  фев: 2,
+  мар: 3,
+  апр: 4,
+  май: 5,
+  мая: 5,
+  июн: 6,
+  июл: 7,
+  авг: 8,
+  сен: 9,
+  сент: 9,
+  окт: 10,
+  ноя: 11,
+  дек: 12,
+};
+
 function parseSheetDate(str: string): string {
   if (!str) return '';
-  const s = String(str).trim();
-  let m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  const s = String(str)
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // DD.MM.YYYY (optionally with trailing time or "г.")
+  let m = s.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s|г|$)/i);
   if (m) {
     let [, d, mo, y] = m;
     if (y.length === 2) y = '20' + y;
@@ -311,9 +332,22 @@ function parseSheetDate(str: string): string {
       return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
     }
   }
-  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  // YYYY-MM-DD (optionally with time)
+  m = s.match(/(?:^|\s)(\d{4})-(\d{1,2})-(\d{1,2})(?:\b|T|\s|$)/);
   if (m) {
     return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  }
+  // Russian text date like "21 дек. 2026" or "21 декабря"
+  m = s.toLowerCase().match(/(?:^|\s)(\d{1,2})\s+([а-яё]{3,})\.?(?:\s+(\d{4}))?/u);
+  if (m) {
+    const day = parseInt(m[1], 10);
+    const monPrefix = m[2].slice(0, 4);
+    const monPrefix3 = m[2].slice(0, 3);
+    const month = RU_MONTHS[monPrefix] || RU_MONTHS[monPrefix3];
+    if (month && day >= 1 && day <= 31) {
+      const year = m[3] ? parseInt(m[3], 10) : new Date().getFullYear();
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
   }
   const d = new Date(s);
   if (isNaN(d.getTime())) return '';
@@ -696,25 +730,26 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
   if (!rows.length) return [];
   const header = rows[0].map((h) => h.trim().toLowerCase());
 
-  const findCol = (keywords: string[]): number =>
-    header.findIndex((h) => keywords.some((kw) => h === kw || h.includes(kw)));
+  const findCol = (keywords: string[], exclude: string[] = []): number => {
+    const exact = header.findIndex((h) => keywords.some((kw) => h === kw));
+    if (exact !== -1) return exact;
+    return header.findIndex(
+      (h) =>
+        !exclude.some((ex) => h.includes(ex)) &&
+        keywords.some((kw) => h.includes(kw))
+    );
+  };
 
-  const titleColHeader = findCol([
-    'урок',
-    'название',
-    'тема',
-    'задание',
-    'задача',
-    'title',
-    'lesson',
-    'name',
-  ]);
+  const titleColHeader = findCol(
+    ['название', 'урок', 'тема', 'задание', 'задача', 'title', 'lesson', 'name'],
+    ['тип', 'статус', 'ссылк', 'дат', 'врем', 'длительн', 'приоритет', 'примечан', 'id', 'файл', 'подзадач', 'балл']
+  );
   const hasHeader = titleColHeader !== -1;
 
   const colIdx = hasHeader
     ? {
         type: findCol(['тип', 'вид', 'категория', 'type', 'kind']),
-        date: findCol(['дата', 'date', 'день']),
+        date: findCol(['дата', 'date', 'день'], ['выполн', 'создан', 'обновл']),
         startTime: header.findIndex(
           (h) =>
             !h.includes('минут') &&
@@ -730,11 +765,7 @@ export function mapSheetRows(rows: string[][]): Lesson[] {
         link: findCol(['ссылка', 'видео', 'url', 'link']),
         subtasks: findCol(['подзадач', 'чек-лист', 'чеклист', 'пункт', 'subtask']),
         files: findCol(['файл', 'материал', 'конспект', 'file', 'material']),
-        done: header.findIndex(
-          (h) =>
-            !h.includes('дата') &&
-            ['выполн', 'прогресс', 'done', 'progress', '%'].some((kw) => h === kw || h.includes(kw))
-        ),
+        done: findCol(['выполн', 'прогресс', 'done', 'progress', '%'], ['дата']),
         notes: findCol(['заметк', 'коммент', 'примечан', 'описание', 'note', 'comment']),
         priority: findCol(['приоритет', 'важн', 'priority']),
         primaryScore: findCol(['первичн']),
