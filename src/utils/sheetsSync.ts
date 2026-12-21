@@ -630,13 +630,32 @@ function buildColumnMap(sheet) {
     lower.push('длительность (мин)');
   }
 
+  var statusIdx = findHeaderIndex(lower, ['статус', 'status', 'состояние']);
+  if (statusIdx === -1) {
+    statusIdx = headers.length;
+    sheet.getRange(1, statusIdx + 1).setValue('Статус');
+    headers.push('Статус');
+    lower.push('статус');
+  }
+
+  var doneIdx = -1;
+  for (var d = 0; d < lower.length; d++) {
+    var dh = lower[d];
+    if (dh.indexOf('дата') !== -1) continue;
+    if (dh === 'выполнено' || dh === 'прогресс' || dh === 'done' || dh === 'progress' || dh === '%' ||
+        dh.indexOf('выполн') !== -1 || dh.indexOf('прогресс') !== -1 || dh.indexOf('done') !== -1 || dh.indexOf('progress') !== -1 || dh.indexOf('%') !== -1) {
+      doneIdx = d;
+      break;
+    }
+  }
+
   return {
     totalCols: headers.length,
     type: findHeaderIndex(lower, ['тип', 'вид', 'категория', 'type', 'kind']),
     date: findHeaderIndex(lower, ['дата', 'date', 'день']),
     startTime: startTimeIdx,
     duration: durationIdx,
-    status: findHeaderIndex(lower, ['статус', 'status', 'состояние']),
+    status: statusIdx,
     subject: findHeaderIndex(lower, ['предмет', 'subject', 'дисциплина']),
     title: findHeaderIndex(lower, ['урок', 'название', 'тема', 'задание', 'задача', 'title', 'lesson', 'name']),
     platform: findHeaderIndex(lower, ['платформа', 'школа', 'источник', 'курс', 'platform', 'school']),
@@ -647,7 +666,7 @@ function buildColumnMap(sheet) {
     link: findHeaderIndex(lower, ['ссылка', 'видео', 'url', 'link']),
     subtasks: findHeaderIndex(lower, ['подзадач', 'чек-лист', 'чеклист', 'пункт', 'subtask']),
     files: findHeaderIndex(lower, ['файл', 'материал', 'конспект', 'file', 'material']),
-    done: findHeaderIndex(lower, ['выполн', 'прогресс', 'done', 'progress', '%']),
+    done: doneIdx,
     notes: findHeaderIndex(lower, ['заметк', 'коммент', 'примечан', 'описание', 'note', 'comment']),
     id: idIdx
   };
@@ -733,9 +752,11 @@ function findMatchingRowNumber(sheet, cols, op) {
 }
 
 function writeRowData(sheet, cols, rowNum, dataObj) {
-  var existing = rowNum <= sheet.getLastRow()
-    ? sheet.getRange(rowNum, 1, 1, cols.totalCols).getDisplayValues()[0]
-    : new Array(cols.totalCols).fill('');
+  var rowRange = sheet.getRange(rowNum, 1, 1, cols.totalCols);
+  var exists = rowNum <= sheet.getLastRow();
+  var existing = exists ? rowRange.getValues()[0] : new Array(cols.totalCols).fill('');
+  var display = exists ? rowRange.getDisplayValues()[0] : new Array(cols.totalCols).fill('');
+  var validations = rowRange.getDataValidations()[0];
 
   var keys = Object.keys(dataObj);
   for (var i = 0; i < keys.length; i++) {
@@ -743,7 +764,14 @@ function writeRowData(sheet, cols, rowNum, dataObj) {
     var colIdx = cols[k];
     if (typeof colIdx === 'number' && colIdx >= 0 && colIdx < cols.totalCols) {
       var val = dataObj[k] != null ? String(dataObj[k]) : '';
-      if (k === 'date' && existing[colIdx] && normDate(existing[colIdx]) === normDate(val)) {
+      if (k === 'date' && display[colIdx] && normDate(display[colIdx]) === normDate(val)) {
+        continue;
+      }
+      var rule = validations[colIdx];
+      var isCheckbox = (rule && rule.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX) ||
+        typeof existing[colIdx] === 'boolean';
+      if (isCheckbox && (k === 'done' || k === 'status')) {
+        existing[colIdx] = k === 'done' ? val === '100%' : norm(val) === 'выполнено';
         continue;
       }
       existing[colIdx] = val;
@@ -752,7 +780,7 @@ function writeRowData(sheet, cols, rowNum, dataObj) {
       }
     }
   }
-  sheet.getRange(rowNum, 1, 1, cols.totalCols).setValues([existing]);
+  rowRange.setValues([existing]);
 }
 
 function doGet(e) {
